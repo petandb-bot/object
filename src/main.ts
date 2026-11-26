@@ -1,0 +1,500 @@
+import './style.css'
+import { approximateDepth, extractFeatures, resampleDepth, type Features, type PixelData } from './analysis/features'
+import { decodeImage, fitSize, pixels } from './analysis/images'
+import type { Backend, DepthMessage, DepthRequest } from './analysis/protocol'
+import { random } from './engines/geometry'
+import { engines, sculpt, type EngineName } from './engines/registry'
+import type { Design, Parameter } from './engines/types'
+import { materials, materialNames, type MaterialName } from './rendering/materials'
+import { Studio, type Background } from './rendering/studio'
+
+const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+const file = element<HTMLInputElement>('file')
+const depthFile = element<HTMLInputElement>('depth-file')
+const viewport = element('viewport')
+const sourceThumb = element<HTMLImageElement>('source-thumb')
+const photo = element<HTMLButtonElement>('photo')
+const undo = element<HTMLButtonElement>('undo')
+const retryButton = element<HTMLButtonElement>('retry')
+const progress = element<HTMLProgressElement>('process-progress')
+const defaults: Design = {
+  engine: 'sediment', material: 'Original', seed: 639202,
+  parameters: {depth: .68, integrity: .65, density: .71, structure: .55},
+}
+const labels: Record<Parameter, string> = {
+  depth: 'Depth', integrity: 'Integrity', density: 'Density', structure: 'Structure',
+}
+const hint: Record<Parameter, string> = {
+  depth: 'Depth separation and relief',
+  integrity: 'Preservation of the source structure',
+  density: 'Amount of visible material',
+  structure: 'Strength of the engine’s structural changes',
+}
+interface Source {
+  grid: PixelData
+  input?: PixelData
+  ratio: number
+  width: number
+  height: number
+  name: string
+}
+const sampleURL = new URL('./samples/mesa.webp', document.baseURI).href
+const sampleDepthURL = new URL('./samples/mesa-depth.png', document.baseURI).href
+const gridSize = matchMedia('(pointer:coarse)').matches || (navigator.hardwareConcurrency || 4) < 5 ? 154 : 212
+let design: Design = defaults
+let prepared: Features | undefined
+let source: Source | undefined
+let worker: Worker | undefined
+let ticket = 0
+let scheduled = 0
+let needsFit = false
+let currentStatus = 'Loading sample…'
+let currentTone: '' | 'loading' | 'error' = 'loading'
+let cameraLost = false
+let exporting = false
+let sourceBusy = false
+let sliderStart: Design | undefined
+const history: Design[] = []
+let studio: Studio | undefined
+
+function status(message: string, tone: typeof currentTone = '') {
+  currentStatus = message
+  currentTone = tone
+  element('status').textContent = cameraLost ? 'Graphics paused. Waiting for WebGL to recover…' : message
+  element('status-dot').className = cameraLost ? 'error' : tone
+}
+
+function activity(message = '', percent?: number) {
+  element('process').hidden = !message
+  element('process-text').textContent = message
+  progress.hidden = percent === undefined
+  if (percent !== undefined) progress.value = percent
+}
+
+function updateAvailability() {
+  photo.disabled = !studio || !prepared || exporting || cameraLost
+  element<HTMLButtonElement>('mutate').disabled = !studio || !prepared
+  undo.disabled = !history.length
+  element<HTMLButtonElement>('depth-open').disabled = !source || sourceBusy
+}
+
+try {
+  studio = new Studio(element('stage'), lost => {
+    cameraLost = lost
+    status(currentStatus, currentTone)
+    updateAvailability()
+  })
+} catch (error) {
+  console.error(error)
+  element('stage').textContent = 'A browser with WebGL 2 is required for the 3D viewport.'
+  element('stage').classList.add('stage-error')
+}
+
+const engineButtons = new Map<string, HTMLButtonElement>()
+const materialButtons = new Map<MaterialName, HTMLButtonElement>()
+const inputs = new Map<Parameter, HTMLInputElement>()
+const outputs = new Map<Parameter, HTMLOutputElement>()
+
+for (const [key, engine] of Object.entries(engines)) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.innerHTML = `<i class="icon icon-${key}" aria-hidden="true"></i><span>${engine.name}</span>`
+  button.title = engine.description
+  button.addEventListener('click', () => changeDesign({...design, engine: key}, true))
+  engineButtons.set(key, button)
+  element('engines').append(button)
+}
+
+for (const name of materialNames) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'swatch'
+  button.title = name
+  button.setAttribute('aria-label', name)
+  button.style.setProperty('--swatch', materials[name].swatch)
+  button.addEventListener('click', () => changeDesign({...design, material: name}))
+  materialButtons.set(name, button)
+  element('materials').append(button)
+}
+
+for (const [key, label] of Object.entries(labels) as [Parameter, string][]) {
+  const row = document.createElement('div')
+  row.className = 'parameter'
+  row.innerHTML = `<label for="${key}" title="${hint[key]}">${label}</label><input type="range" id="${key}" min="0" max="100"><output for="${key}" aria-hidden="true"></output>`
+  const input = row.querySelector('input')!
+  const output = row.querySelector('output')!
+  input.addEventListener('input', () => {
+    sliderStart ??= design
+    design = {...design, parameters: {...design.parameters, [key]: Number(input.value) / 100}}
+    updateControls()
+    queueSculpture()
+  })
+  input.addEventListener('change', commitSlider)
+  inputs.set(key, input)
+  outputs.set(key, output)
+  element('parameters').append(row)
+}
+
+function commitSlider() {
+  if (sliderStart && sliderStart !== design) addHistory(sliderStart)
+  sliderStart = undefined
+  updateAvailability()
+}
+
+function addHistory(snapshot: Design) {
+  history.push(snapshot)
+  if (history.length > 32) history.shift()
+}
+
+function changeDesign(next: Design, fit = false) {
+  commitSlider()
+  if (next.engine === design.engine && next.material === design.material && next.seed === design.seed &&
+    next.parameters === design.parameters) return
+  if (prepared) addHistory(design)
+  design = next
+  updateControls()
+  queueSculpture(fit)
+}
+
+function updateControls() {
+  for (const [key, button] of engineButtons) button.setAttribute('aria-pressed', String(key === design.engine))
+  for (const [name, button] of materialButtons) button.setAttribute('aria-pressed', String(name === design.material))
+  for (const [key, input] of inputs) {
+    const value = Math.round(design.parameters[key] * 100).toString()
+    input.value = value
+    input.style.setProperty('--value', value + '%')
+    outputs.get(key)!.value = value
+  }
+  const engine = engines[design.engine as EngineName]
+  element('engine-display').textContent = engine.name
+  element('engine-description').textContent = engine.description
+  element('material-name').textContent = design.material
+  updateAvailability()
+}
+
+function queueSculpture(fit = false) {
+  if (!studio || !prepared) return
+  needsFit ||= fit
+  if (scheduled) return
+  scheduled = requestAnimationFrame(() => {
+    scheduled = 0
+    const fit = needsFit
+    needsFit = false
+    try {
+      if (!prepared || !studio) return
+      const {sculpture, box} = sculpt(prepared, design)
+      studio.show(sculpture, box, fit)
+      element('scene-data').textContent = `${sculpture.count.toLocaleString('en-US')} ${sculpture.unit}`
+      if (currentTone === 'error' && currentStatus.startsWith('This setting')) {
+        status(element('source-type').textContent ?? '')
+      }
+    } catch (error) {
+      status(error instanceof Error ? error.message : 'Sculpture generation failed.', 'error')
+    }
+  })
+}
+
+function installDepth(depth: Float32Array, title: string, fit: boolean) {
+  if (!source) return
+  prepared = extractFeatures(source.grid, depth, source.ratio)
+  element('source-type').textContent = title
+  updateAvailability()
+  queueSculpture(fit)
+}
+
+function setSource(image: HTMLImageElement, name: string) {
+  const width = image.naturalWidth
+  const height = image.naturalHeight
+  const ratio = width / height
+  const [gw, gh] = fitSize(ratio, gridSize)
+  const grid = pixels(image, Math.max(8, gw), Math.max(8, gh))
+  source = {grid, ratio, width, height, name}
+  const thumb = document.createElement('canvas')
+  const [tw, th] = fitSize(ratio, 160)
+  thumb.width = tw
+  thumb.height = th
+  thumb.getContext('2d')?.drawImage(image, 0, 0, tw, th)
+  sourceThumb.src = thumb.toDataURL('image/jpeg', .84)
+  element('source-name').textContent = name
+  element('source-name').title = name
+  history.length = 0
+  sliderStart = undefined
+  retryButton.hidden = true
+  updateAvailability()
+}
+
+function imageDepth(image: HTMLImageElement, grid: PixelData) {
+  const map = pixels(image, grid.width, grid.height).rgba
+  return Float32Array.from({length: grid.width * grid.height}, (_, i) =>
+    (.2126 * map[i * 4] + .7152 * map[i * 4 + 1] + .0722 * map[i * 4 + 2]) / 255)
+}
+
+async function openSample() {
+  const id = ++ticket
+  try {
+    const image = await decodeImage(sampleURL)
+    if (id !== ticket) return
+    setSource(image, 'Sandstone mesa')
+    const map = await decodeImage(sampleDepthURL)
+    if (id !== ticket || !source) return
+    installDepth(imageDepth(map, source.grid), 'Bundled sample', true)
+    status(studio ? 'Precomputed AI depth · Sample' : 'WebGL 2 is unavailable.', studio ? '' : 'error')
+  } catch (error) {
+    if (id !== ticket) return
+    if (source) installDepth(approximateDepth(source.grid), 'Approximate depth', true)
+    status('Sample depth could not load. Open a photograph to continue.', 'error')
+    console.error(error)
+  }
+}
+
+async function openImage(blob: Blob, name: string) {
+  const id = ++ticket
+  sourceBusy = true
+  status('Opening image…', 'loading')
+  activity('Opening image…')
+  updateAvailability()
+  const url = URL.createObjectURL(blob)
+  try {
+    const image = await decodeImage(url)
+    if (id !== ticket) return
+    setSource(image, name)
+    if (!source) return
+    const [iw, ih] = fitSize(source.ratio, 518)
+    source.input = pixels(image, iw, ih)
+    installDepth(approximateDepth(source.grid), 'Approximate depth', true)
+    requestDepth(id)
+  } catch (error) {
+    if (id !== ticket) return
+    status('Could not read this image. Choose another image file.', 'error')
+    activity()
+    console.error(error)
+  } finally {
+    URL.revokeObjectURL(url)
+    if (id === ticket) {
+      sourceBusy = false
+      updateAvailability()
+    }
+  }
+}
+
+const backendName = (backend: Backend) => backend === 'webgpu' ? 'WebGPU' : 'WASM'
+function depthFailure(message: string) {
+  retryButton.hidden = !source?.input
+  activity()
+  status(message, 'error')
+}
+
+function requestDepth(id: number) {
+  if (!source?.input) return
+  retryButton.hidden = true
+  activity('Preparing AI depth…')
+  status('Preparing AI depth model…', 'loading')
+  try {
+    if (!worker) {
+      worker = new Worker(new URL('./workers/depth.ts', import.meta.url), {type: 'module'})
+      worker.onmessage = ({data}: MessageEvent<DepthMessage>) => {
+        if (data.id !== ticket || !source) return
+        if (data.type === 'error') {
+          depthFailure(data.message)
+          return
+        }
+        const device = backendName(data.backend)
+        if (data.type === 'progress') {
+          const message = data.phase === 'inference' ? `Estimating depth · ${device}` :
+            data.phase === 'fallback' ? 'Switching depth estimation to WASM…' : `Loading AI model · ${device}`
+          status(message, 'loading')
+          activity(message, data.percent)
+          return
+        }
+        try {
+          const depth = resampleDepth(data.depth, data.width, data.height, source.grid.width, source.grid.height)
+          installDepth(depth, `AI depth · ${device}`, true)
+          activity()
+          status(`AI depth ready · ${device}`)
+        } catch (error) {
+          console.error(error)
+          depthFailure('AI depth has insufficient variation. Approximate depth is shown.')
+        }
+      }
+      worker.onerror = event => {
+        console.error(event)
+        worker?.terminate()
+        worker = undefined
+        if (source?.input && currentTone === 'loading' && !sourceBusy) depthFailure('AI worker failed. Approximate depth is shown.')
+      }
+    }
+    const input: DepthRequest = {...source.input, rgba: source.input.rgba.slice(), id}
+    worker.postMessage(input, [input.rgba.buffer])
+  } catch (error) {
+    console.error(error)
+    depthFailure('AI worker unavailable. Approximate depth is shown.')
+  }
+}
+
+file.addEventListener('change', () => {
+  const image = file.files?.[0]
+  file.value = ''
+  if (image) void openImage(image, image.name)
+})
+for (const id of ['open', 'source-card']) element(id).addEventListener('click', () => file.click())
+
+element('depth-open').addEventListener('click', () => depthFile.click())
+depthFile.addEventListener('change', async () => {
+  const map = depthFile.files?.[0]
+  depthFile.value = ''
+  const original = source
+  if (!map || !original) return
+  const previousStatus = currentStatus
+  const previousTone = currentTone
+  const id = ++ticket
+  const url = URL.createObjectURL(map)
+  try {
+    const image = await decodeImage(url)
+    if (id !== ticket) return
+    const ratio = image.naturalWidth / image.naturalHeight
+    if (Math.abs(ratio / original.ratio - 1) > .025) throw new Error('The depth map must match the source aspect ratio.')
+    installDepth(imageDepth(image, original.grid), 'Imported depth map', true)
+    activity()
+    status('Imported depth map · White is near')
+    retryButton.hidden = true
+  } catch (error) {
+    if (id !== ticket) return
+    activity()
+    status(error instanceof Error && error.message.includes('aspect ratio') ? error.message : 'Could not use this depth map.', 'error')
+    if (previousTone === 'loading' && original.input) retryButton.hidden = false
+    console.warn('Depth map import failed', previousStatus, error)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+})
+retryButton.addEventListener('click', () => requestDepth(++ticket))
+element('reset').addEventListener('click', () => studio?.reset())
+element('mutate').addEventListener('click', () => {
+  changeDesign({...design, seed: Math.floor(random(design.seed)() * 4294967296)})
+})
+undo.addEventListener('click', () => {
+  commitSlider()
+  const previous = history.pop()
+  if (!previous) return
+  const fit = design.engine !== previous.engine
+  design = previous
+  updateControls()
+  queueSculpture(fit)
+})
+
+const background = element<HTMLSelectElement>('background')
+background.addEventListener('change', () => {
+  studio?.setBackground(background.value as Background)
+  viewport.classList.toggle('light', ['white', 'gray'].includes(background.value))
+})
+element<HTMLInputElement>('spin').addEventListener('change', event => {
+  studio?.setSpin((event.currentTarget as HTMLInputElement).checked)
+})
+
+photo.addEventListener('click', async () => {
+  if (!studio) return
+  const name = design.engine
+  const seed = design.seed
+  const edge = Number(element<HTMLSelectElement>('resolution').value)
+  const id = ticket
+  const previous = currentStatus
+  const previousTone = currentTone
+  exporting = true
+  updateAvailability()
+  photo.querySelector('span')!.textContent = 'Saving…'
+  if (previousTone !== 'loading') status(`Rendering ${edge} px PNG…`, 'loading')
+  try {
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    const blob = await studio.capture(edge)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `object-${name}-${seed.toString(36)}-${Date.now()}.png`
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 20_000)
+    if (id === ticket && previousTone !== 'loading') status(`PNG saved · ${edge} px`)
+  } catch (error) {
+    if (id === ticket) status(error instanceof Error ? error.message : previous, 'error')
+  } finally {
+    exporting = false
+    photo.querySelector('span')!.textContent = 'Photo'
+    updateAvailability()
+  }
+})
+
+let dragDepth = 0
+const dropOverlay = element('drop-overlay')
+const containsFile = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files')
+viewport.addEventListener('dragenter', event => {
+  if (!containsFile(event)) return
+  event.preventDefault()
+  dragDepth++
+  dropOverlay.hidden = false
+})
+viewport.addEventListener('dragover', event => { if (containsFile(event)) event.preventDefault() })
+viewport.addEventListener('dragleave', () => {
+  dragDepth = Math.max(0, dragDepth - 1)
+  dropOverlay.hidden = dragDepth === 0
+})
+viewport.addEventListener('drop', event => {
+  event.preventDefault()
+  dragDepth = 0
+  dropOverlay.hidden = true
+  const image = event.dataTransfer?.files[0]
+  if (image) void openImage(image, image.name)
+})
+
+const dialog = element<HTMLDialogElement>('camera-dialog')
+const video = element<HTMLVideoElement>('camera-preview')
+const capture = element<HTMLButtonElement>('capture')
+let stream: MediaStream | undefined
+let cameraRequest = 0
+function stopCamera() {
+  cameraRequest++
+  stream?.getTracks().forEach(track => track.stop())
+  stream = undefined
+  video.srcObject = null
+  capture.disabled = true
+}
+element('camera').addEventListener('click', async () => {
+  const token = ++cameraRequest
+  const message = element('camera-message')
+  message.textContent = 'Waiting for camera access…'
+  dialog.showModal()
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access requires a supported browser and a secure connection.')
+    const next = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}}, audio: false})
+    if (!dialog.open || token !== cameraRequest) {
+      next.getTracks().forEach(track => track.stop())
+      return
+    }
+    stream = next
+    video.srcObject = next
+    await video.play()
+    if (token !== cameraRequest) return
+    message.textContent = ''
+    capture.disabled = false
+  } catch (error) {
+    if (token !== cameraRequest) return
+    stopCamera()
+    message.textContent = error instanceof DOMException ? 'Camera unavailable. Check browser permissions or open an image.' :
+      'Camera access requires a supported browser and a secure connection.'
+  }
+})
+dialog.addEventListener('close', stopCamera)
+capture.addEventListener('click', () => {
+  const canvas = document.createElement('canvas')
+  canvas.width = video.videoWidth
+  canvas.height = video.videoHeight
+  if (!canvas.width || !canvas.height) return
+  const context = canvas.getContext('2d')
+  if (!context) return
+  context.drawImage(video, 0, 0)
+  dialog.close()
+  canvas.toBlob(blob => { if (blob) void openImage(blob, 'Camera capture') }, 'image/jpeg', .95)
+})
+window.addEventListener('pagehide', () => { if (stream) stopCamera() })
+updateControls()
+void openSample()

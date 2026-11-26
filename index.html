@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#151513">
+  <meta name="description" content="A photographic sculpture studio. Turn a photograph into a material form.">
+  <title>object — Photographic Sculpture Studio</title>
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <header class="topbar">
+    <div class="identity">
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <h1>object<span aria-hidden="true">.</span></h1>
+      <span class="identity-caption">PHOTOGRAPHIC<br>SCULPTURE STUDIO</span>
+    </div>
+    <div class="top-actions">
+      <input type="file" id="file" accept="image/*" hidden>
+      <button id="open" class="button"><i class="icon icon-open" aria-hidden="true"></i><span>Open</span></button>
+      <button id="camera" class="button"><i class="icon icon-camera" aria-hidden="true"></i><span>Camera</span></button>
+      <button id="photo" class="button photo"><i class="icon icon-download" aria-hidden="true"></i><span>Photo</span></button>
+    </div>
+  </header>
+  <main class="workspace">
+    <section class="viewport" id="viewport" aria-label="Sculpture viewport">
+      <div class="viewport-heading">
+        <div class="viewport-label"><span></span> LIVE VIEW</div>
+        <div class="engine-display" id="engine-display">Sediment</div>
+      </div>
+      <div id="stage"></div>
+      <div class="crosshair tl" aria-hidden="true"></div><div class="crosshair tr" aria-hidden="true"></div>
+      <div class="crosshair bl" aria-hidden="true"></div><div class="crosshair br" aria-hidden="true"></div>
+      <div class="process" id="process" hidden><span class="spinner"></span><span id="process-text"></span><progress id="process-progress" max="100" hidden></progress></div>
+      <div class="viewport-footer">
+        <span class="orbit-hint"><i class="icon icon-orbit" aria-hidden="true"></i><span class="desktop-hint">Drag to orbit · Scroll to zoom</span><span class="touch-hint">Drag to orbit · Pinch to zoom</span></span>
+        <button id="reset" class="button reset"><i class="icon icon-reset" aria-hidden="true"></i>Reset View</button>
+      </div>
+      <div id="drop-overlay" class="drop-overlay" hidden>Drop an image to sculpt</div>
+    </section>
+    <aside class="panel" aria-label="Sculpture controls">
+      <section class="panel-section source-section">
+        <h2>Source</h2>
+        <button id="source-card" class="source-card" type="button" aria-label="Open a different source image">
+          <img id="source-thumb" src="./samples/mesa.webp" alt="">
+          <span class="source-copy"><strong id="source-name">Sandstone mesa</strong><span id="source-type">Bundled sample</span></span>
+          <i class="icon icon-plus" aria-hidden="true"></i>
+        </button>
+      </section>
+      <section class="panel-section">
+        <h2 id="engine-label">Engine</h2>
+        <div id="engines" class="engines" role="group" aria-labelledby="engine-label"></div>
+        <p class="engine-description" id="engine-description"></p>
+      </section>
+      <section class="panel-section material-section">
+        <div class="section-title"><h2 id="material-label">Material</h2><span id="material-name">Original</span></div>
+        <div id="materials" class="materials" role="group" aria-labelledby="material-label"></div>
+      </section>
+      <section class="panel-section parameters">
+        <h2>Parameters</h2>
+        <div id="parameters"></div>
+      </section>
+      <details class="settings">
+        <summary><i class="icon icon-sliders" aria-hidden="true"></i>Studio settings<i class="icon icon-chevron" aria-hidden="true"></i></summary>
+        <div class="settings-grid">
+          <label for="background">Background</label>
+          <select id="background"><option value="charcoal" selected>Charcoal</option><option value="black">Black</option><option value="white">White</option><option value="gray">Neutral gray</option></select>
+          <label for="resolution">PNG long edge</label>
+          <select id="resolution"><option value="2048">2048 px</option><option value="4096">4096 px</option></select>
+          <label for="spin">Auto-rotate</label><input type="checkbox" id="spin">
+          <button class="button depth-action" id="depth-open">Import depth map</button>
+          <input type="file" id="depth-file" accept="image/*" hidden>
+          <button class="button depth-action" id="retry" hidden>Retry AI depth</button>
+          <small class="depth-help">Depth maps use white for near.</small>
+        </div>
+      </details>
+      <div class="mutation">
+        <button class="button mutate" id="mutate"><i class="icon icon-mutate" aria-hidden="true"></i>Mutate</button>
+        <button class="button undo" id="undo" disabled><i class="icon icon-reset" aria-hidden="true"></i>Undo</button>
+      </div>
+    </aside>
+  </main>
+  <footer class="statusbar">
+    <span class="status-left"><span id="status-dot"></span><span id="status" role="status" aria-live="polite">Loading sample…</span></span>
+    <span id="scene-data"></span>
+  </footer>
+  <dialog id="camera-dialog">
+    <form method="dialog"><header><h2>Camera</h2><button class="button close-camera" aria-label="Close camera"><i class="icon icon-close" aria-hidden="true"></i></button></header></form>
+    <video id="camera-preview" playsinline muted autoplay></video>
+    <p id="camera-message" role="status"></p>
+    <button id="capture" class="button photo" disabled><i class="icon icon-camera" aria-hidden="true"></i>Capture</button>
+  </dialog>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
