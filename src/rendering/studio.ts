@@ -113,6 +113,13 @@ export class Studio {
     this.dirty = true
   }
 
+  get textureLimits() {
+    return {
+      size: this.renderer.capabilities.maxTextureSize,
+      anisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()) || 1,
+    }
+  }
+
   setSpin(spin: boolean) {
     this.controls.autoRotate = spin
   }

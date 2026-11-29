@@ -1,6 +1,6 @@
 import { clamp } from '../analysis/features'
 import { surfaceColor, surfaceMaterial } from '../rendering/materials'
-import { field, projector, random, sampleColor, scaleDepth, Surface } from './geometry'
+import { field, photoCoordinates, projector, random, sampleColor, scaleDepth, Surface } from './geometry'
 import type { Engine } from './types'
 
 export const sediment: Engine = {
@@ -53,7 +53,7 @@ export const sediment: Engine = {
       position[1] += t * (.14 - structure * .54) + wave * .75 - side * thickness * .24
       const grain = field(design.seed + 72, x * .64, y * .55)
       const gain = side ? .62 + grain * .22 : .95 + grain * .18 + f.texture[i] * .21
-      const index = surface.vertex(position, surfaceColor(design.material, sampleColor(f, i, gain, side ? .012 : .032)))
+      const index = surface.vertex(position, surfaceColor(design.material, sampleColor(f, i, gain, side ? .012 : .032)), photoCoordinates(f, i % f.width, Math.floor(i / f.width), side ? .19 : .90))
       vertices.set(key, index)
       return index
     }

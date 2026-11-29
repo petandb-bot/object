@@ -1,5 +1,5 @@
 import { surfaceColor, surfaceMaterial } from '../rendering/materials'
-import { field, mix, projector, sampleColor, scaleDepth, Surface, variation } from './geometry'
+import { field, mix, photoCoordinates, projector, sampleColor, scaleDepth, Surface, variation } from './geometry'
 import type { Engine } from './types'
 
 export const displacement: Engine = {
@@ -31,7 +31,7 @@ export const displacement: Engine = {
         p[1] += (d - .57) * (u - .5) * structure * 1.7 + Math.sin(angle) * twist * structure
         p[2] += (Math.cos(angle) - .74) * depth * (.18 + structure * .86)
         cuts[y * cols + x] = (1 - patch) * f.gradient[i] + (1 - f.foreground[i]) * .23
-        surface.vertex(p, surfaceColor(design.material, sampleColor(f, i, .92 + patch * .34, .032)))
+        surface.vertex(p, surfaceColor(design.material, sampleColor(f, i, .92 + patch * .34, .032)), photoCoordinates(f, x * stride, y * stride, .91))
       }
     }
     for (let y = 0; y < rows - 1; y++) {

@@ -1,4 +1,5 @@
 import './style.css'
+import type { Texture } from 'three'
 import { approximateDepth, extractFeatures, resampleDepth, type Features, type PixelData } from './analysis/features'
 import { decodeImage, fitSize, pixels } from './analysis/images'
 import type { Backend, DepthMessage, DepthRequest } from './analysis/protocol'
@@ -6,6 +7,7 @@ import { random } from './engines/geometry'
 import { engines, sculpt, type EngineName } from './engines/registry'
 import type { Design, Parameter } from './engines/types'
 import { materials, materialNames, type MaterialName } from './rendering/materials'
+import { photograph, type TextureStyle } from './rendering/photograph'
 import { Studio, type Background } from './rendering/studio'
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -18,7 +20,7 @@ const undo = element<HTMLButtonElement>('undo')
 const retryButton = element<HTMLButtonElement>('retry')
 const progress = element<HTMLProgressElement>('process-progress')
 const defaults: Design = {
-  engine: 'sediment', material: 'Original', seed: 639202,
+  engine: 'sediment', material: 'Original', texture: 'photo', seed: 639202,
   parameters: {depth: .68, integrity: .65, density: .71, structure: .55},
 }
 const labels: Record<Parameter, string> = {
@@ -32,6 +34,7 @@ const hint: Record<Parameter, string> = {
 }
 interface Source {
   grid: PixelData
+  texture?: Texture
   input?: PixelData
   ratio: number
   width: number
@@ -40,9 +43,11 @@ interface Source {
 }
 const sampleURL = new URL('./samples/mesa.webp', document.baseURI).href
 const sampleDepthURL = new URL('./samples/mesa-depth.png', document.baseURI).href
-const gridSize = matchMedia('(pointer:coarse)').matches || (navigator.hardwareConcurrency || 4) < 5 ? 154 : 212
+const compactDevice = matchMedia('(pointer:coarse)').matches || (navigator.hardwareConcurrency || 4) < 5
+const gridSize = compactDevice ? 154 : 212
 let design: Design = defaults
-let prepared: Features | undefined
+let prepared: {features: Features; texture?: Texture} | undefined
+let renderedTexture: Texture | undefined
 let source: Source | undefined
 let worker: Worker | undefined
 let ticket = 0
@@ -92,6 +97,10 @@ try {
 
 const engineButtons = new Map<string, HTMLButtonElement>()
 const materialButtons = new Map<MaterialName, HTMLButtonElement>()
+const textureButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-texture]'))
+for (const button of textureButtons) {
+  button.addEventListener('click', () => changeDesign({...design, texture: button.dataset.texture as TextureStyle}))
+}
 const inputs = new Map<Parameter, HTMLInputElement>()
 const outputs = new Map<Parameter, HTMLOutputElement>()
 
@@ -149,7 +158,7 @@ function addHistory(snapshot: Design) {
 function changeDesign(next: Design, fit = false) {
   commitSlider()
   if (next.engine === design.engine && next.material === design.material && next.seed === design.seed &&
-    next.parameters === design.parameters) return
+    next.texture === design.texture && next.parameters === design.parameters) return
   if (prepared) addHistory(design)
   design = next
   updateControls()
@@ -159,6 +168,11 @@ function changeDesign(next: Design, fit = false) {
 function updateControls() {
   for (const [key, button] of engineButtons) button.setAttribute('aria-pressed', String(key === design.engine))
   for (const [name, button] of materialButtons) button.setAttribute('aria-pressed', String(name === design.material))
+  const textured = design.engine !== 'residue' && design.engine !== 'apparition'
+  for (const button of textureButtons) {
+    button.disabled = !textured
+    button.setAttribute('aria-pressed', String(button.dataset.texture === design.texture))
+  }
   for (const [key, input] of inputs) {
     const value = Math.round(design.parameters[key] * 100).toString()
     input.value = value
@@ -182,8 +196,12 @@ function queueSculpture(fit = false) {
     needsFit = false
     try {
       if (!prepared || !studio) return
-      const {sculpture, box} = sculpt(prepared, design)
+      const {sculpture, box} = sculpt(prepared.features, design, prepared.texture)
       studio.show(sculpture, box, fit)
+      if (renderedTexture !== prepared.texture) {
+        renderedTexture?.dispose()
+        renderedTexture = prepared.texture
+      }
       element('scene-data').textContent = `${sculpture.count.toLocaleString('en-US')} ${sculpture.unit}`
       if (currentTone === 'error' && currentStatus.startsWith('This setting')) {
         status(element('source-type').textContent ?? '')
@@ -196,7 +214,7 @@ function queueSculpture(fit = false) {
 
 function installDepth(depth: Float32Array, title: string, fit: boolean) {
   if (!source) return
-  prepared = extractFeatures(source.grid, depth, source.ratio)
+  prepared = {features: extractFeatures(source.grid, depth, source.ratio), texture: source.texture}
   element('source-type').textContent = title
   updateAvailability()
   queueSculpture(fit)
@@ -208,7 +226,10 @@ function setSource(image: HTMLImageElement, name: string) {
   const ratio = width / height
   const [gw, gh] = fitSize(ratio, gridSize)
   const grid = pixels(image, Math.max(8, gw), Math.max(8, gh))
-  source = {grid, ratio, width, height, name}
+  const limits = studio?.textureLimits
+  const texture = limits && photograph(image, Math.min(limits.size, compactDevice ? 2048 : 3072), limits.anisotropy)
+  if (source?.texture !== renderedTexture) source?.texture?.dispose()
+  source = {grid, ratio, width, height, name, texture}
   const thumb = document.createElement('canvas')
   const [tw, th] = fitSize(ratio, 160)
   thumb.width = tw

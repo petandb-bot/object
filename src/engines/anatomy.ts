@@ -1,6 +1,6 @@
 import { clamp } from '../analysis/features'
 import { surfaceColor, surfaceMaterial } from '../rendering/materials'
-import { projector, random, sampleColor, scaleDepth, Surface } from './geometry'
+import { photoCoordinates, projector, random, sampleColor, scaleDepth, Surface } from './geometry'
 import type { Engine, Vec } from './types'
 
 export const anatomy: Engine = {
@@ -48,7 +48,7 @@ export const anatomy: Engine = {
             const angle = face * Math.PI / 2
             const p: Vec = [center[0] + dy * Math.cos(angle) * width,
               center[1] + dx * Math.cos(angle) * width, center[2] + Math.sin(angle) * width]
-            next.push(surface.vertex(p, color))
+            next.push(surface.vertex(p, color, photoCoordinates(f, x, y, .55)))
           }
           if (prev) for (let face = 0; face < 4; face++) {
             const j = (face + 1) % 4

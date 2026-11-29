@@ -39,41 +39,50 @@
       <div id="drop-overlay" class="drop-overlay" hidden>Drop an image to sculpt</div>
     </section>
     <aside class="panel" aria-label="Sculpture controls">
-      <section class="panel-section source-section">
-        <h2>Source</h2>
-        <button id="source-card" class="source-card" type="button" aria-label="Open a different source image">
-          <img id="source-thumb" src="./samples/mesa.webp" alt="">
-          <span class="source-copy"><strong id="source-name">Sandstone mesa</strong><span id="source-type">Bundled sample</span></span>
-          <i class="icon icon-plus" aria-hidden="true"></i>
-        </button>
-      </section>
-      <section class="panel-section">
-        <h2 id="engine-label">Engine</h2>
-        <div id="engines" class="engines" role="group" aria-labelledby="engine-label"></div>
-        <p class="engine-description" id="engine-description"></p>
-      </section>
-      <section class="panel-section material-section">
-        <div class="section-title"><h2 id="material-label">Material</h2><span id="material-name">Original</span></div>
-        <div id="materials" class="materials" role="group" aria-labelledby="material-label"></div>
-      </section>
-      <section class="panel-section parameters">
-        <h2>Parameters</h2>
-        <div id="parameters"></div>
-      </section>
-      <details class="settings">
-        <summary><i class="icon icon-sliders" aria-hidden="true"></i>Studio settings<i class="icon icon-chevron" aria-hidden="true"></i></summary>
-        <div class="settings-grid">
-          <label for="background">Background</label>
-          <select id="background"><option value="charcoal" selected>Charcoal</option><option value="black">Black</option><option value="white">White</option><option value="gray">Neutral gray</option></select>
-          <label for="resolution">PNG long edge</label>
-          <select id="resolution"><option value="2048">2048 px</option><option value="4096">4096 px</option></select>
-          <label for="spin">Auto-rotate</label><input type="checkbox" id="spin">
-          <button class="button depth-action" id="depth-open">Import depth map</button>
-          <input type="file" id="depth-file" accept="image/*" hidden>
-          <button class="button depth-action" id="retry" hidden>Retry AI depth</button>
-          <small class="depth-help">Depth maps use white for near.</small>
-        </div>
-      </details>
+      <div class="panel-controls">
+        <section class="panel-section source-section">
+          <h2>Source</h2>
+          <button id="source-card" class="source-card" type="button" aria-label="Open a different source image">
+            <img id="source-thumb" src="./samples/mesa.webp" alt="">
+            <span class="source-copy"><strong id="source-name">Sandstone mesa</strong><span id="source-type">Bundled sample</span></span>
+            <i class="icon icon-plus" aria-hidden="true"></i>
+          </button>
+        </section>
+        <section class="panel-section">
+          <h2 id="engine-label">Engine</h2>
+          <div id="engines" class="engines" role="group" aria-labelledby="engine-label"></div>
+          <p class="engine-description" id="engine-description"></p>
+        </section>
+        <section class="panel-section material-section">
+          <div class="section-title"><h2 id="material-label">Material</h2><span id="material-name">Original</span></div>
+          <div id="materials" class="materials" role="group" aria-labelledby="material-label"></div>
+          <div class="texture-row" role="group" aria-labelledby="texture-label">
+            <span id="texture-label">Texture</span>
+            <div class="texture-choice">
+              <button type="button" data-texture="photo" aria-label="Photo texture" aria-pressed="true" title="Full-detail photograph">Photo</button>
+              <button type="button" data-texture="grain" aria-label="Grain texture" aria-pressed="false" title="Coarse, sampled color">Grain</button>
+            </div>
+          </div>
+        </section>
+        <section class="panel-section parameters">
+          <h2>Parameters</h2>
+          <div id="parameters"></div>
+        </section>
+        <details class="settings">
+          <summary><i class="icon icon-sliders" aria-hidden="true"></i>Studio settings<i class="icon icon-chevron" aria-hidden="true"></i></summary>
+          <div class="settings-grid">
+            <label for="background">Background</label>
+            <select id="background"><option value="charcoal" selected>Charcoal</option><option value="black">Black</option><option value="white">White</option><option value="gray">Neutral gray</option></select>
+            <label for="resolution">PNG long edge</label>
+            <select id="resolution"><option value="2048">2048 px</option><option value="4096">4096 px</option></select>
+            <label for="spin">Auto-rotate</label><input type="checkbox" id="spin">
+            <button class="button depth-action" id="depth-open">Import depth map</button>
+            <input type="file" id="depth-file" accept="image/*" hidden>
+            <button class="button depth-action" id="retry" hidden>Retry AI depth</button>
+            <small class="depth-help">Depth maps use white for near.</small>
+          </div>
+        </details>
+      </div>
       <div class="mutation">
         <button class="button mutate" id="mutate"><i class="icon icon-mutate" aria-hidden="true"></i>Mutate</button>
         <button class="button undo" id="undo" disabled><i class="icon icon-reset" aria-hidden="true"></i>Undo</button>

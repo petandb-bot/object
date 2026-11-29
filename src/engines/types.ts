@@ -1,5 +1,6 @@
 import type { Object3D } from 'three'
 import type { Features } from '../analysis/features'
+import type { TextureStyle } from '../rendering/photograph'
 import type { MaterialName } from '../rendering/materials'
 
 export type Parameter = 'depth' | 'integrity' | 'density' | 'structure'
@@ -8,6 +9,7 @@ export interface Design {
   engine: string
   material: MaterialName
   seed: number
+  texture?: TextureStyle
   parameters: Parameters
 }
 export interface Sculpture {

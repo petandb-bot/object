@@ -1,5 +1,5 @@
 import { surfaceColor, surfaceMaterial } from '../rendering/materials'
-import { field, projector, sampleColor, scaleDepth, Surface, variation } from './geometry'
+import { field, photoCoordinates, projector, sampleColor, scaleDepth, Surface, variation } from './geometry'
 import type { Engine } from './types'
 
 export const fracture: Engine = {
@@ -57,7 +57,7 @@ export const fracture: Engine = {
       const newY = py + (center.y - py) * pull + center.shift * structure * 4
       const z = (f.depth[i] - .55) * depth + center.shift * (.15 + structure * (1.15 - integrity * .5)) +
         (px - center.x) / span * center.tilt * (.35 + structure) - Number(back) * (.048 + structure * .095)
-      return surface.vertex(point(newX, newY, z), surfaceColor(design.material, sampleColor(f, i, back ? .58 : 1.07)))
+      return surface.vertex(point(newX, newY, z), surfaceColor(design.material, sampleColor(f, i, back ? .58 : 1.07)), photoCoordinates(f, px, py, back ? .19 : .90))
     }
     const at = (x: number, y: number) => x >= 0 && y >= 0 && x < cols && y < rows ? tags[y * cols + x] : -1
     for (let y = 0; y < rows; y++) {

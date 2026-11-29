@@ -1,6 +1,6 @@
 # object
 
-object is a browser studio that uses photographs as raw material for sculpture. A bundled sandstone scene opens with precomputed depth. Open or drop a photo, or use the camera on a secure origin. Pick an engine and a material, then shape it with Depth, Integrity, Density, and Structure. Mutate makes a new seeded variation and Undo restores the previous design. Drag to orbit, scroll or pinch to zoom, and use Reset View to return to the front. Photo saves the current view as a 2048 or 4096 px PNG.
+object is a browser studio that uses photographs as raw material for sculpture. A bundled sandstone scene opens with precomputed depth. Open or drop a photo, or use the camera on a secure origin. Pick an engine and a material, and use the Texture control to switch between the fine photograph and the sampled Grain finish. Shape the result with Depth, Integrity, Density, and Structure. Mutate makes a new seeded variation and Undo restores the previous design. Drag to orbit, scroll or pinch to zoom, and use Reset View to return to the front. Photo saves the current view as a 2048 or 4096 px PNG.
 
 ## Run
 
@@ -23,6 +23,8 @@ npm run preview
 | Anatomy | Tapered fibers trace local luminance and depth tangents and separate across discontinuities. |
 | Apparition | Layered translucent splats cluster by luminance, depth, and local contrast, leaving voids. |
 | Displacement | A connected surface folds and partially inverts according to depth and seeded regional fields. |
+| Cast | Rounded, closed relief with a photo-driven contour, thick sides, and a sculpted back. |
+| Effigy | A jointed figure with asymmetric proportions and a recessed face, glazed with regions sampled from the photo. |
 
 ## Implementation
 
@@ -32,7 +34,7 @@ npm run preview
 - `src/rendering/` handles Three.js/WebGL 2, material properties, camera controls, replacement and disposal of geometry, and PNG capture.
 - `public/samples/` contains an original generated photograph and its precomputed AI depth.
 
-Depth is relative, with nearer values larger. Approximate luminance-based depth is labeled while inference runs or after a failure. Studio settings accepts an aligned grayscale depth map (white is near) and offers an AI retry after failure.
+Photo textures are sampled separately from the geometry grid, up to 3072 px on desktop and 2048 px on compact devices. Point-cloud engines use sampled color. Depth is relative, with nearer values larger. Approximate luminance-based depth is labeled while inference runs or after a failure. Studio settings accepts an aligned grayscale depth map (white is near) and offers an AI retry after failure.
 
 ## GitHub Pages
 
