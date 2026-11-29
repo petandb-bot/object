@@ -33,7 +33,7 @@ export class Studio {
   private maxPoint = 32
 
   constructor(private container: HTMLElement, onContext: (lost: boolean) => void) {
-    this.renderer = new WebGLRenderer({antialias: true, powerPreference: 'high-performance'})
+    this.renderer = new WebGLRenderer({alpha: true, antialias: true, powerPreference: 'high-performance'})
     this.renderer.setPixelRatio(this.pixelRatio)
     this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.toneMapping = ACESFilmicToneMapping
@@ -216,7 +216,7 @@ export class Studio {
     this.dirty = true
   }
 
-  async capture(edge: number) {
+  async capture(edge: number, transparent = false) {
     if (this.lost || this.exporting || !this.sculpture) throw new Error('The viewport is unavailable.')
     const ratio = this.camera.aspect
     const width = ratio >= 1 ? edge : Math.max(1, Math.round(edge * ratio))
@@ -227,12 +227,23 @@ export class Studio {
     try {
       this.renderer.setPixelRatio(1)
       this.renderer.setSize(width, height, false)
+      if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height) {
+        throw new Error('Choose a smaller PNG size on this device.')
+      }
       this.setPointScale(height, 1)
-      this.renderer.render(this.scene, this.camera)
-      return await new Promise<Blob>((resolve, reject) => this.renderer.domElement.toBlob(blob => {
-        if (blob) resolve(blob)
-        else reject(new Error('PNG export failed. Try 2048 px.'))
-      }, 'image/png'))
+      const background = this.scene.background
+      if (transparent) this.scene.background = null
+      try {
+        this.renderer.render(this.scene, this.camera)
+      } finally {
+        this.scene.background = background
+      }
+      return new Promise<{blob: Blob; width: number; height: number}>((resolve, reject) => {
+        this.renderer.domElement.toBlob(blob => {
+          if (blob) resolve({blob, width, height})
+          else reject(new Error('PNG export failed. Try 2048 px.'))
+        }, 'image/png')
+      })
     } finally {
       this.exporting = false
       this.renderer.setPixelRatio(this.pixelRatio)

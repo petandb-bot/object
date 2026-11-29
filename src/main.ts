@@ -417,6 +417,7 @@ photo.addEventListener('click', async () => {
   const name = design.engine
   const seed = design.seed
   const edge = Number(element<HTMLSelectElement>('resolution').value)
+  const transparent = element<HTMLSelectElement>('png-background').value === 'transparent'
   const id = ticket
   const previous = currentStatus
   const previousTone = currentTone
@@ -426,16 +427,19 @@ photo.addEventListener('click', async () => {
   if (previousTone !== 'loading') status(`Rendering ${edge} px PNG…`, 'loading')
   try {
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-    const blob = await studio.capture(edge)
+    const {blob, width, height} = await studio.capture(edge, transparent)
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `object-${name}-${seed.toString(36)}-${Date.now()}.png`
+    link.download = `object-${name}-${seed.toString(36)}-${Date.now()}${transparent ? '-transparent' : ''}.png`
     document.body.append(link)
     link.click()
     link.remove()
     setTimeout(() => URL.revokeObjectURL(url), 20_000)
-    if (id === ticket && previousTone !== 'loading') status(`PNG saved · ${edge} px`)
+    if (id === ticket && previousTone !== 'loading') {
+      const size = blob.size >= 1_000_000 ? `${(blob.size / 1_000_000).toFixed(2)} MB` : `${Math.round(blob.size / 1000)} kB`
+      status(`PNG saved · ${width} × ${height} px · ${size}`)
+    }
   } catch (error) {
     if (id === ticket) status(error instanceof Error ? error.message : previous, 'error')
   } finally {
