@@ -42,5 +42,11 @@ export function applyPhotograph(mesh: Mesh, texture: Texture, tint: number, colo
         vec3 glaze = mix(photoTint * (0.53 + 0.47 * photoLight), photoColor, photoColorMix);
         diffuseColor.rgb = mix(diffuseColor.rgb, glaze, clamp(vPhotoWeight, 0.0, 1.0));
       `)
+      .replace('#include <tonemapping_fragment>', `
+        #include <tonemapping_fragment>
+        float angleToCamera = abs(dot(normal, normalize(vViewPosition)));
+        float fidelity = vPhotoWeight * photoColorMix * photoColorMix * smoothstep(0.08, 0.93, angleToCamera);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, photoColor, 0.69 * fidelity);
+      `)
   }
 }

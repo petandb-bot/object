@@ -24,7 +24,7 @@ npm run preview
 | Apparition | Layered translucent splats cluster by luminance, depth, and local contrast, leaving voids. |
 | Displacement | A connected surface folds and partially inverts according to depth and seeded regional fields. |
 | Cast | Rounded, closed relief with a photo-driven contour, thick sides, and a sculpted back. |
-| Effigy | A jointed figure with asymmetric proportions and a recessed face, glazed with regions sampled from the photo. |
+| Effigy | A continuous asymmetric form folds around an off-axis aperture, with the photo projected across the front. |
 
 ## Implementation
 
@@ -34,7 +34,7 @@ npm run preview
 - `src/rendering/` handles Three.js/WebGL 2, material properties, camera controls, replacement and disposal of geometry, and PNG capture.
 - `public/samples/` contains an original generated photograph and its precomputed AI depth.
 
-Photo textures are sampled separately from the geometry grid, up to 3072 px on desktop and 2048 px on compact devices. Point-cloud engines use sampled color. Depth is relative, with nearer values larger. Approximate luminance-based depth is labeled while inference runs or after a failure. Studio settings accepts an aligned grayscale depth map (white is near) and offers an AI retry after failure.
+Photo textures are sampled separately from the geometry grid, up to 3072 px on desktop and 2048 px on compact devices. The Original material preserves more of the source color and contrast on front-facing photo textures. Point-cloud engines use sampled color. Depth is relative, with nearer values larger. Approximate luminance-based depth is labeled while inference runs or after a failure. Studio settings accepts an aligned grayscale depth map (white is near) and offers an AI retry after failure.
 
 ## GitHub Pages
 
