@@ -14,6 +14,14 @@ const backgrounds = {
   gray: ['#a6a5a0', '#969590', '#7f7e78'],
 }
 export type Background = keyof typeof backgrounds
+const illumination = {
+  studio: {ambient:1.46, environment:.45, key:[0xffead4,2.65,-3,4,4], fill:[0xdde7ef,.85,4,1,3], rim:[0xffdeb9,2.2,1,4,-4]},
+  neutral:{ambient:1.15, environment:.45, key:[0xfffaf2,2.7,-3,4,5], fill:[0xe7efff,.77,4,1,3], rim:[0xdfeaff,1.2,1,4,-4]},
+  soft:{ambient:1.70, environment:.56, key:[0xfff5e8,1.85,-3,5,5], fill:[0xe9f1ff,.9,4,2,4], rim:[0xffeedb,.91,1,3,-4]},
+  grazing:{ambient:.82, environment:.42, key:[0xf4faff,3.25,-5,1.4,2], fill:[0xffebd9,.43,4,1,4], rim:[0xddebff,1.5,1,5,-4]},
+  backlit:{ambient:.95, environment:.60, key:[0xe9f2ff,1.15,-3,4,4], fill:[0xfff0e2,.49,4,1,3], rim:[0xffedcc,3.65,1,4,-5]},
+}
+export type Lighting = keyof typeof illumination
 const startDirection = new Vector3(.54, .24, 1).normalize()
 
 export class Studio {
@@ -22,7 +30,7 @@ export class Studio {
   private camera = new PerspectiveCamera(38, 1, .04, 80)
   private controls: OrbitControls
   private sculpture?: Object3D
-  private points?: ShaderMaterial
+  private points: ShaderMaterial[] = []
   private bounds?: Box3
   private backdrop?: CanvasTexture
   private frame = 0
@@ -31,6 +39,9 @@ export class Studio {
   private exporting = false
   private pixelRatio = Math.min(devicePixelRatio || 1, matchMedia('(pointer:coarse)').matches ? 1.5 : 2)
   private maxPoint = 32
+  private ambient = new HemisphereLight(0xf1efe6,0x514b47,1.46)
+  private lights = [new DirectionalLight(),new DirectionalLight(),new DirectionalLight()]
+  private lighting?: Lighting
 
   constructor(private container: HTMLElement, onContext: (lost: boolean) => void) {
     this.renderer = new WebGLRenderer({alpha: true, antialias: true, powerPreference: 'high-performance'})
@@ -40,14 +51,11 @@ export class Studio {
     this.renderer.toneMappingExposure = 1.18
     const gl = this.renderer.getContext()
     this.maxPoint = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1]
-    this.scene.add(new HemisphereLight(0xf1efe6, 0x514b47, 1.46))
-    this.addLight(0xffead4, 2.65, -3, 4, 4)
-    this.addLight(0xdde7ef, .85, 4, 1, 3)
-    this.addLight(0xffdeb9, 2.2, 1, 4, -4)
+    this.scene.add(this.ambient, ...this.lights)
     const environment = new RoomEnvironment()
     const generator = new PMREMGenerator(this.renderer)
     this.scene.environment = generator.fromScene(environment, .06).texture
-    this.scene.environmentIntensity = .45
+    this.setLighting('studio')
     generator.dispose()
     environment.dispose()
     this.setBackground('charcoal')
@@ -85,10 +93,19 @@ export class Studio {
     })
   }
 
-  private addLight(color: number, intensity: number, x: number, y: number, z: number) {
-    const light = new DirectionalLight(color, intensity)
-    light.position.set(x, y, z)
-    this.scene.add(light)
+  setLighting(name: Lighting) {
+    if (this.lighting === name) return
+    const preset = illumination[name]
+    this.lighting = name
+    this.ambient.intensity = preset.ambient
+    this.scene.environmentIntensity = preset.environment
+    for (const [index, [color,intensity,x,y,z]] of [preset.key,preset.fill,preset.rim].entries()) {
+      const light = this.lights[index]
+      light.color.setHex(color)
+      light.intensity = intensity
+      light.position.set(x,y,z)
+    }
+    this.dirty = true
   }
 
   setBackground(name: Background) {
@@ -134,7 +151,11 @@ export class Studio {
     this.sculpture.position.copy(center).negate()
     this.bounds = box.clone().translate(center.negate())
     this.scene.add(this.sculpture)
-    this.points = 'material' in this.sculpture && this.sculpture.material instanceof ShaderMaterial ? this.sculpture.material : undefined
+    this.points = []
+    this.sculpture.traverse(child => {
+      if ('material' in child && child.material instanceof ShaderMaterial && child.material.uniforms.uPointScale)
+        this.points.push(child.material)
+    })
     this.setPointScale(this.container.clientHeight * this.pixelRatio, this.pixelRatio)
     if (fit) this.fitView()
     this.dirty = true
@@ -184,9 +205,10 @@ export class Studio {
   }
 
   private setPointScale(height: number, scale: number) {
-    if (!this.points) return
-    this.points.uniforms.uPointScale.value = height / (2 * Math.tan(this.camera.fov * Math.PI / 360))
-    this.points.uniforms.uMaxPoint.value = Math.min(this.maxPoint, height * .036 + scale)
+    for (const points of this.points) {
+      points.uniforms.uPointScale.value = height / (2 * Math.tan(this.camera.fov * Math.PI / 360))
+      points.uniforms.uMaxPoint.value = Math.min(this.maxPoint, height * .036 + scale)
+    }
   }
 
   private renderFrame = () => {

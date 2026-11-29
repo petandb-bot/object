@@ -4,11 +4,17 @@ import { approximateDepth, extractFeatures, resampleDepth, type Features, type P
 import { decodeImage, fitSize, pixels } from './analysis/images'
 import type { Backend, DepthMessage, DepthRequest } from './analysis/protocol'
 import { random } from './engines/geometry'
-import { engines, sculpt, type EngineName } from './engines/registry'
+import { engines, sculpt, validateSculpture, type EngineName } from './engines/registry'
 import type { Design, Parameter } from './engines/types'
 import { materials, materialNames, type MaterialName } from './rendering/materials'
 import { photograph, type TextureStyle } from './rendering/photograph'
-import { Studio, type Background } from './rendering/studio'
+import { Studio, type Background, type Lighting } from './rendering/studio'
+import { assemble } from './morphology/assembly'
+import { MorphologyClient } from './morphology/client'
+import { drawAnalysis } from './morphology/preview'
+import { experimental, morphSettings } from './morphology/registry'
+import type { AnalysisPreview } from './morphology/protocol'
+import type { FormData } from './morphology/types'
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const file = element<HTMLInputElement>('file')
@@ -52,6 +58,12 @@ let source: Source | undefined
 let worker: Worker | undefined
 let ticket = 0
 let scheduled = 0
+let revision = 0
+let morphologyBusy = false
+let sculptureError: string | undefined
+let analysis: AnalysisPreview | undefined
+let formCache: {signature: string; form: FormData} | undefined
+let morphology: MorphologyClient | undefined
 let needsFit = false
 let currentStatus = 'Loading sample…'
 let currentTone: '' | 'loading' | 'error' = 'loading'
@@ -77,7 +89,7 @@ function activity(message = '', percent?: number) {
 }
 
 function updateAvailability() {
-  photo.disabled = !studio || !prepared || exporting || cameraLost
+  photo.disabled = !studio || !prepared || exporting || cameraLost || morphologyBusy
   element<HTMLButtonElement>('mutate').disabled = !studio || !prepared
   undo.disabled = !history.length
   element<HTMLButtonElement>('depth-open').disabled = !source || sourceBusy
@@ -103,6 +115,46 @@ for (const button of textureButtons) {
 }
 const inputs = new Map<Parameter, HTMLInputElement>()
 const outputs = new Map<Parameter, HTMLOutputElement>()
+const morphologyEngine = element<HTMLSelectElement>('morphology-engine')
+const classicForm = element<HTMLSelectElement>('classic-form')
+const lighting = element<HTMLSelectElement>('lighting')
+const analysisDetails = element<HTMLDetailsElement>('analysis-details')
+classicForm.addEventListener('change', () => changeDesign({...design,classic:classicForm.value==='classic'},true))
+lighting.addEventListener('change', () => setLighting(design))
+analysisDetails.addEventListener('toggle', () => {
+  if(analysisDetails.open && analysis)drawAnalysis(element<HTMLCanvasElement>('analysis-map'),analysis)
+})
+function setLighting(selection: Design) {
+  const auto: Record<string, Lighting> = {
+    aggregate:'neutral', negative:'grazing', remains:'grazing', reverse:'backlit', cast:'soft', effigy:'soft',
+  }
+  const current = lighting.value === 'auto' ? (morphSettings(selection) ? auto[selection.engine] : 'studio') : lighting.value as Lighting
+  studio?.setLighting(current)
+}
+for (const [key, engine] of Object.entries(experimental)) {
+  const option = new Option(engine.name,key)
+  morphologyEngine.add(option)
+}
+morphologyEngine.addEventListener('change', () => {
+  if (morphologyEngine.value) changeDesign({...design,engine:morphologyEngine.value},true)
+  else updateControls()
+})
+const morphologyLabels: Record<Parameter, string> = {
+  depth:'Mass', integrity:'Memory', density:'Cohesion', structure:'Complexity',
+}
+function showAnalysis(preview: AnalysisPreview | undefined) {
+  analysis = preview
+  const canvas = element<HTMLCanvasElement>('analysis-map')
+  const data = element('analysis-data')
+  canvas.hidden = !preview
+  if (!preview) {
+    data.textContent = 'Waiting for region analysis.'
+    return
+  }
+  if(analysisDetails.open) drawAnalysis(canvas,preview)
+  data.textContent = `${preview.regions.length} regions · ${preview.links.length} links · ${Math.round(preview.analysisMs)} ms`
+  if(design.engine==='sediment')queueSculpture()
+}
 
 for (const [key, engine] of Object.entries(engines)) {
   const button = document.createElement('button')
@@ -158,7 +210,7 @@ function addHistory(snapshot: Design) {
 function changeDesign(next: Design, fit = false) {
   commitSlider()
   if (next.engine === design.engine && next.material === design.material && next.seed === design.seed &&
-    next.texture === design.texture && next.parameters === design.parameters) return
+    next.texture === design.texture && next.classic === design.classic && next.parameters === design.parameters) return
   if (prepared) addHistory(design)
   design = next
   updateControls()
@@ -179,42 +231,102 @@ function updateControls() {
     input.style.setProperty('--value', value + '%')
     outputs.get(key)!.value = value
   }
-  const engine = engines[design.engine as EngineName]
+  const experiment = experimental[design.engine as keyof typeof experimental]
+  morphologyEngine.value = experiment ? design.engine : ''
+  const classicAvailable = design.engine==='cast' || design.engine==='effigy'
+  classicForm.hidden = !classicAvailable
+  for(const label of classicForm.labels ?? []) label.hidden = !classicAvailable
+  classicForm.value = design.classic ? 'classic' : 'regional'
+  for (const [key, input] of inputs) {
+    const label = input.labels?.[0]
+    if (!label) continue
+    label.textContent = experiment ? morphologyLabels[key] : labels[key]
+    label.title = experiment ? '' : hint[key]
+  }
+  const engine = experiment ?? engines[design.engine as EngineName]
   element('engine-display').textContent = engine.name
-  element('engine-description').textContent = engine.description
+  element('engine-description').textContent = classicAvailable&&!design.classic
+    ? (design.engine==='cast' ? 'Regional masses fuse into a thick cast.' : 'Masses, narrow joins and openings follow regional relations.')
+    : engine.description
   element('material-name').textContent = design.material
   updateAvailability()
 }
 
 function queueSculpture(fit = false) {
   if (!studio || !prepared) return
+  revision++
   needsFit ||= fit
+  morphologyBusy = Boolean(morphSettings(design))
+  updateAvailability()
   if (scheduled) return
   scheduled = requestAnimationFrame(() => {
     scheduled = 0
-    const fit = needsFit
-    needsFit = false
-    try {
-      if (!prepared || !studio) return
-      const {sculpture, box} = sculpt(prepared.features, design, prepared.texture)
-      studio.show(sculpture, box, fit)
-      if (renderedTexture !== prepared.texture) {
-        renderedTexture?.dispose()
-        renderedTexture = prepared.texture
-      }
-      element('scene-data').textContent = `${sculpture.count.toLocaleString('en-US')} ${sculpture.unit}`
-      if (currentTone === 'error' && currentStatus.startsWith('This setting')) {
-        status(element('source-type').textContent ?? '')
-      }
-    } catch (error) {
-      status(error instanceof Error ? error.message : 'Sculpture generation failed.', 'error')
-    }
+    void renderSculpture(revision)
   })
+}
+
+async function renderSculpture(current: number) {
+  const source = prepared
+  const view = studio
+  const selected = design
+  if (!source || !view) return
+  try {
+    const settings = morphSettings(selected)
+    if (!settings) morphology?.cancelPending()
+    const signature = settings && JSON.stringify(settings)
+    const metrics = element('composition-data')
+    let result
+    if (settings && signature) {
+      let form = formCache?.signature === signature ? formCache.form : undefined
+      if (!form) {
+        element('scene-data').textContent = 'Composing…'
+        if (!morphology) throw new Error('The morphology worker is unavailable.')
+        form = await morphology.generate(settings)
+        if (current !== revision || !form) return
+        formCache = {signature,form}
+      }
+      result = validateSculpture(assemble(form,selected,source.texture))
+      metrics.hidden = false
+      metrics.textContent = `${form.parts.length} parts · grid ${form.fieldResolution} · ${Math.round(form.generationMs)} ms`
+    } else {
+      result = sculpt(source.features,selected,source.texture,analysis)
+      metrics.hidden = true
+    }
+    const {sculpture,box} = result
+    setLighting(selected)
+    view.show(sculpture, box, needsFit)
+    needsFit = false
+    if (renderedTexture !== source.texture) {
+      renderedTexture?.dispose()
+      renderedTexture = source.texture
+    }
+    const particles = sculpture.particles ? ` · ${sculpture.particles.toLocaleString('en-US')} particles` : ''
+    element('scene-data').textContent = `${sculpture.count.toLocaleString('en-US')} ${sculpture.unit}${particles}`
+    if (currentTone === 'error' && currentStatus === sculptureError) status(element('source-type').textContent ?? '')
+    sculptureError = undefined
+  } catch (error) {
+    if (current !== revision) return
+    element('scene-data').textContent = ''
+    sculptureError = error instanceof Error ? error.message : 'Sculpture generation failed.'
+    status(sculptureError, 'error')
+  } finally {
+    if (current === revision) {
+      morphologyBusy = false
+      updateAvailability()
+    }
+  }
 }
 
 function installDepth(depth: Float32Array, title: string, fit: boolean) {
   if (!source) return
   prepared = {features: extractFeatures(source.grid, depth, source.ratio), texture: source.texture}
+  formCache = undefined
+  try {
+    morphology ??= new MorphologyClient(showAnalysis)
+    morphology.analyze(prepared.features,compactDevice)
+  } catch {
+    showAnalysis(undefined)
+  }
   element('source-type').textContent = title
   updateAvailability()
   queueSculpture(fit)
@@ -397,7 +509,7 @@ undo.addEventListener('click', () => {
   commitSlider()
   const previous = history.pop()
   if (!previous) return
-  const fit = design.engine !== previous.engine
+  const fit = design.engine !== previous.engine || design.classic !== previous.classic
   design = previous
   updateControls()
   queueSculpture(fit)

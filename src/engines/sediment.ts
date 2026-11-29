@@ -1,4 +1,5 @@
 import { clamp } from '../analysis/features'
+import { regionCell } from '../analysis/regions'
 import { surfaceColor, surfaceMaterial } from '../rendering/materials'
 import { field, photoCoordinates, projector, random, sampleColor, scaleDepth, Surface } from './geometry'
 import type { Engine } from './types'
@@ -6,7 +7,7 @@ import type { Engine } from './types'
 export const sediment: Engine = {
   name: 'Sediment',
   description: 'Depth settles into layered, eroded strata.',
-  generate(f, design) {
+  generate(f, design, analysis) {
     const {density, integrity, structure} = design.parameters
     const stride = density < .25 ? 3 : density < .54 ? 2 : 1
     const cols = Math.floor((f.width - 2) / stride) + 1
@@ -31,7 +32,9 @@ export const sediment: Engine = {
         const u = x / cols
         const trim = Math.abs(u - .5) * .24 + patch * .045
         if (f.foreground[i] < .065 + (1 - integrity) * .26 + patch * .09 || v > 1.06 - trim) continue
-        const level = clamp(v * .54 + f.depth[i] * .46 + (patch - .5) * (.025 + structure * .072))
+        const region = analysis?.regions[analysis.labels[regionCell(analysis,u,v)]]
+        const slope = region ? (u-region.centroid[0])*Math.sin(region.direction)*(.14+.16*structure) : 0
+        const level = clamp(v * .54 + slope + f.depth[i] * .46 + (patch - .5) * (.025 + structure * .072))
         const band = cuts.findIndex(cut => level <= cut)
         tags[y * cols + x] = band < 0 ? bands - 1 : band
       }
