@@ -1,18 +1,22 @@
 import type { Vec } from '../engines/types'
+import { profiles } from './behavior'
 import type { Behavior, Field, PartData } from './types'
 
-export type Appearance = [number, number, number, number, number, number]
+export type Appearance = [number, number, number, number, number, number, number?, number?, number?]
 export type Paint = (x: number, y: number, z: number) => Appearance
 
 export class PartBuilder {
   private positions: number[] = []
   private appearance: number[] = []
+  private materialData: number[] = []
   private indices: number[] = []
 
   point(x: number, y: number, z: number, appearance: Appearance) {
     const index = this.positions.length / 3
     this.positions.push(x, y, z)
-    this.appearance.push(...appearance)
+    const [r, g, b, u, v, weight, wear, grain, thickness] = appearance
+    this.appearance.push(r, g, b, u, v, weight)
+    this.materialData.push(wear ?? 0, grain ?? 0.5, thickness ?? 0.5)
     return index
   }
 
@@ -26,6 +30,7 @@ export class PartBuilder {
       behavior,
       positions: new Float32Array(this.positions),
       appearance: new Float32Array(this.appearance),
+      materialData: new Float32Array(this.materialData),
       indices: new Uint32Array(this.indices),
     }
   }
@@ -53,25 +58,53 @@ export function surfaceNets(
   material: Behavior,
   half: Vec,
 ) {
-  const step = (2 * Math.max(...half)) / resolution
-  const [nx, ny, nz] = half.map((value) => Math.ceil((2 * value) / step) + 1)
-  const xy = nx * ny
-  const lattice = new Float32Array(xy * nz)
+  const original = half
+  let retries = 0
+  let step: number, nx: number, ny: number, nz: number, xy: number
+  let lattice: Float32Array
+  let occupied: number
+  let deepest: number
+  let interior: Vec = [0, 0, 0]
+  for (;;) {
+    step = (2 * Math.max(...half)) / resolution
+    ;[nx, ny, nz] = half.map((value) => Math.ceil((2 * value) / step) + 1)
+    xy = nx * ny
+    lattice = new Float32Array(xy * nz)
+    occupied = 0
+    deepest = 0
+    const touched = [false, false, false]
+    for (let z = 0; z < nz; z++)
+      for (let y = 0; y < ny; y++)
+        for (let x = 0; x < nx; x++) {
+          const px = x * step - half[0],
+            py = y * step - half[1],
+            pz = z * step - half[2]
+          const distance = field(px, py, pz)
+          if (distance < deepest) {
+            deepest = distance
+            interior = [px, py, pz]
+          }
+          if (!Number.isFinite(distance))
+            throw new Error('The sculpture field contained an invalid coordinate.')
+          lattice[x + y * nx + z * xy] = distance
+          if (distance <= 0) {
+            if (distance < 0) occupied++
+            if (x === 0 || x === nx - 1) touched[0] = true
+            if (y === 0 || y === ny - 1) touched[1] = true
+            if (z === 0 || z === nz - 1) touched[2] = true
+          }
+        }
+    if (!touched.some(Boolean)) break
+    if (retries === 3) throw new Error('The sculpture extends beyond the adaptive field.')
+    retries++
+    half = half.map((value, axis) =>
+      touched[axis] ? value + Math.max(step * 3, original[axis] * 0.48) : value,
+    ) as Vec
+  }
   const vertexId = new Int32Array(lattice.length).fill(-1)
   const corners = [0, 1, nx, nx + 1, xy, xy + 1, xy + nx, xy + nx + 1]
   const output = new PartBuilder()
-  let occupied = 0
-  for (let z = 0; z < nz; z++)
-    for (let y = 0; y < ny; y++)
-      for (let x = 0; x < nx; x++) {
-        const edge = x === 0 || y === 0 || z === 0 || x === nx - 1 || y === ny - 1 || z === nz - 1
-        const distance = field(x * step - half[0], y * step - half[1], z * step - half[2])
-        if (!Number.isFinite(distance))
-          throw new Error('The sculpture field contained an invalid coordinate.')
-        const value = edge ? Math.max(step * 0.5, distance) : distance
-        lattice[x + y * nx + z * xy] = value
-        if (value < 0) occupied++
-      }
+  const measureThickness = profiles[material].optical.absorption > 0
   for (let z = 0; z < nz - 1; z++)
     for (let y = 0; y < ny - 1; y++)
       for (let x = 0; x < nx - 1; x++) {
@@ -95,7 +128,27 @@ export function surfaceNets(
         const px = (x + u / hits) * step - half[0],
           py = (y + v / hits) * step - half[1],
           pz = (z + w / hits) * step - half[2]
-        vertexId[i] = output.point(px, py, pz, paint(px, py, pz))
+        const appearance = paint(px, py, pz)
+        if (measureThickness) {
+          // Take the nearest interior column from the eight corners of the surface cell.
+          let inside = i
+          let nearest = Infinity
+          corners.forEach((offset, k) => {
+            if (lattice[i + offset] >= 0) return
+            const distance =
+              ((k & 1) - u / hits) ** 2 + (((k >> 1) & 1) - v / hits) ** 2 + ((k >> 2) - w / hits) ** 2
+            if (distance < nearest) {
+              inside = i + offset
+              nearest = distance
+            }
+          })
+          let layers = 1
+          for (const direction of [-xy, xy]) {
+            for (let cell = inside + direction; lattice[cell] < 0; cell += direction) layers++
+          }
+          appearance[8] = Math.min(1, Math.max(0.07, ((layers - 0.45) * step) / 1.65))
+        }
+        vertexId[i] = output.point(px, py, pz, appearance)
         const face = (a: number, b: number, c: number) => {
           const p = vertexId[i],
             q = vertexId[a],
@@ -109,5 +162,11 @@ export function surfaceNets(
         if (x && z && lattice[i + nx] < 0 !== first) face(i - xy, i - xy - 1, i - 1)
         if (x && y && lattice[i + xy] < 0 !== first) face(i - 1, i - 1 - nx, i - nx)
       }
-  return { part: output.finish(material), volume: occupied * step ** 3 }
+  return {
+    part: output.finish(material),
+    volume: occupied * step ** 3,
+    boundsRetries: retries,
+    interior,
+    clearance: -deepest,
+  }
 }

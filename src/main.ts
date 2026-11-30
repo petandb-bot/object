@@ -14,7 +14,7 @@ import { MorphologyClient } from './morphology/client'
 import { drawAnalysis } from './morphology/preview'
 import { experimental, morphSettings } from './morphology/registry'
 import type { AnalysisPreview } from './morphology/protocol'
-import type { FormData } from './morphology/types'
+import type { Behavior, FormData } from './morphology/types'
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const file = element<HTMLInputElement>('file')
@@ -116,6 +116,10 @@ for (const button of textureButtons) {
 const inputs = new Map<Parameter, HTMLInputElement>()
 const outputs = new Map<Parameter, HTMLOutputElement>()
 const morphologyEngine = element<HTMLSelectElement>('morphology-engine')
+const matter = element<HTMLSelectElement>('matter')
+matter.addEventListener('change', () =>
+  changeDesign({...design,matter:matter.value==='auto'?undefined:matter.value as Behavior},true))
+
 const classicForm = element<HTMLSelectElement>('classic-form')
 const lighting = element<HTMLSelectElement>('lighting')
 const analysisDetails = element<HTMLDetailsElement>('analysis-details')
@@ -210,7 +214,7 @@ function addHistory(snapshot: Design) {
 function changeDesign(next: Design, fit = false) {
   commitSlider()
   if (next.engine === design.engine && next.material === design.material && next.seed === design.seed &&
-    next.texture === design.texture && next.classic === design.classic && next.parameters === design.parameters) return
+    next.texture === design.texture && next.classic === design.classic && next.matter === design.matter && next.parameters === design.parameters) return
   if (prepared) addHistory(design)
   design = next
   updateControls()
@@ -220,6 +224,8 @@ function changeDesign(next: Design, fit = false) {
 function updateControls() {
   for (const [key, button] of engineButtons) button.setAttribute('aria-pressed', String(key === design.engine))
   for (const [name, button] of materialButtons) button.setAttribute('aria-pressed', String(name === design.material))
+  element('matter-controls').hidden = !morphSettings(design)
+  matter.value = design.matter ?? 'auto'
   const textured = design.engine !== 'residue' && design.engine !== 'apparition'
   for (const button of textureButtons) {
     button.disabled = !textured
@@ -287,7 +293,7 @@ async function renderSculpture(current: number) {
       }
       result = validateSculpture(assemble(form,selected,source.texture))
       metrics.hidden = false
-      metrics.textContent = `${form.parts.length} parts · grid ${form.fieldResolution} · ${Math.round(form.generationMs)} ms`
+      metrics.textContent = `${form.parts.length} parts · grid ${form.fieldResolution} · ${Math.round(form.generationMs)} ms${form.boundsRetries ? ` · ${form.boundsRetries} bounds expansions` : ''}`
     } else {
       result = sculpt(source.features,selected,source.texture,analysis)
       metrics.hidden = true
@@ -509,7 +515,7 @@ undo.addEventListener('click', () => {
   commitSlider()
   const previous = history.pop()
   if (!previous) return
-  const fit = design.engine !== previous.engine || design.classic !== previous.classic
+  const fit = design.engine !== previous.engine || design.classic !== previous.classic || design.matter !== previous.matter
   design = previous
   updateControls()
   queueSculpture(fit)

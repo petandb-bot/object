@@ -45,11 +45,6 @@ export function carving(field: Field, cuts: Field[]): Field {
   }
 }
 
-export function erosion(field: Field, amount: number, phase: number): Field {
-  return (x, y, z) =>
-    field(x, y, z) + amount * (0.48 + 0.52 * Math.sin(x * 5 + y * 3 + phase) * Math.sin(z * 6 - y * 3))
-}
-
 export function folding(field: Field, amount: number, direction: number): Field {
   const cos = Math.cos(direction),
     sin = Math.sin(direction)

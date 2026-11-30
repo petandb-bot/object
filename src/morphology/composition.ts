@@ -1,14 +1,18 @@
 import { clamp } from '../analysis/features'
 import { mix, random } from '../analysis/random'
-import { regionCell, type Region, type RegionLink, type RegionMap } from '../analysis/regions'
+import { regionCell, type Region, type RegionMap } from '../analysis/regions'
 import type { Vec } from '../engines/types'
-import { behavior } from './behavior'
-import { solid } from './operators'
+import { profiles } from './behavior'
+import { extrudeMask, maskDistance } from './masks'
+import { carving, solid } from './operators'
 import { PartBuilder, type Paint } from './surface'
 import type { Behavior, Body, Field, MorphSettings } from './types'
 
 export function makeComposition(map: RegionMap, settings: MorphSettings, compact: boolean) {
   const rng = random(settings.seed)
+  const materialRandom = random(settings.materialSeed ?? settings.seed ^ 0x536425)
+  const materialPhase = materialRandom() * Math.PI * 2
+  const matter = (automatic: Behavior) => settings.matter ?? automatic
   const width = 4.7 * Math.min(1, Math.max(0.48, map.aspect))
   const height = 4.7 * Math.min(1, Math.max(0.48, 1 / map.aspect))
   const point = (u: number, v: number, z: number): Vec => [(u - 0.5) * width, (0.5 - v) * height, z]
@@ -52,46 +56,166 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
       center: point(r.centroid[0], r.centroid[1], (r.depth - 0.47) * (0.75 + settings.mass * 1.55)),
       radii: [clamp(major * spread + 0.16, 0.29, 2.34), clamp(minor * spread + 0.14, 0.27, 1.9), rz],
       direction,
-      exponent: behavior[role].exponent,
+      exponent: profiles[role].morphology.exponent,
     }
   }
 
-  function paint(role: Behavior, regionIds: number[], exposure = 0.9): Paint {
+  function regionMask(region: Region) {
+    return maskDistance(map, `region:${region.id}`, region.cells, width, height)
+  }
+
+  function anchor(region: Region, target: Body, scale = 1): Vec {
+    const [x, y] = regionMask(region).anchor
+    const origin = point(...region.centroid, 0)
+    return [
+      target.center[0] + (x - origin[0]) * scale,
+      target.center[1] + (y - origin[1]) * scale,
+      target.center[2],
+    ]
+  }
+
+  function contour(region: Region, target: Body, role: Behavior, scale = 1, offset = 0): Field {
+    const mask = regionMask(region)
+    const profile = profiles[role].morphology
+    const origin = point(...region.centroid, 0)
+    const cos = Math.cos(target.direction),
+      sin = Math.sin(target.direction)
+    const depthStrength = 0.23 + settings.memory * 0.47
+    const thickness = target.radii[2] * profile.thickness
+    const phase = materialPhase + region.id * 0.71
+    const base = extrudeMask(mask, {
+      center: target.center,
+      origin,
+      scale,
+      offset: offset + 0.067,
+      bevel: Math.min(profile.bevel, thickness * 0.45),
+      section(x, y, d) {
+        const localDepth = depthAt(x, y) - region.depth
+        const axis = (x - origin[0]) * cos + (y - origin[1]) * sin
+        const cross = (y - origin[1]) * cos - (x - origin[0]) * sin
+        const ripples = Math.sin(axis * 3.7 + phase)
+        const crease = (Math.abs(cross + 0.28 * ripples) - 0.23) * profile.fold * 0.42
+        const sag = profile.sag * Math.sin(axis * 1.75 + phase) * (1 + Math.abs(cross) * 0.3)
+        const edgeFlow = clamp(-d / (0.32 + profile.bevel)) * profile.bevel * 0.47
+        // Hard regions keep a crease. Softer profiles redistribute thickness towards their interior.
+        const half = thickness * (1 + 0.44 * localDepth) + edgeFlow + 0.13 * profile.fold * ripples
+        return [localDepth * depthStrength + crease + sag, half]
+      },
+    })
+    const internal = profiles[role].internal
+    if (!internal.pores || settings.complexity < 0.19 || region.boundary.length < 6) return base
+    const boundary = region.boundary
+      .slice()
+      .sort((a, b) => map.edge[b] + map.voidness[b] * 0.36 - map.edge[a] - map.voidness[a] * 0.36)
+    const cuts: Field[] = []
+    for (let n = 0; n < Math.min(internal.pores, 1 + Math.round(settings.complexity * 4)); n++) {
+      const index = Math.floor(
+        materialRandom() * Math.min(boundary.length, Math.max(5, boundary.length * 0.45)),
+      )
+      const i = boundary[index]
+      const source = point(
+        ((i % map.width) + 0.5) / map.width,
+        (Math.floor(i / map.width) + 0.5) / map.height,
+        0,
+      )
+      const x = target.center[0] + (source[0] - origin[0]) * scale
+      const y = target.center[1] + (source[1] - origin[1]) * scale
+      const z = target.center[2] + thickness * (0.31 + materialRandom() * 0.58)
+      const radius = profile.erosion * (1.05 + settings.complexity) * (1 + map.edge[i] * 0.5)
+      cuts.push(
+        solid({
+          center: [x, y, z],
+          radii: [radius, radius * (0.7 + materialRandom() * 0.64), radius * 1.5],
+          direction: target.direction,
+          exponent: profile.exponent,
+        }),
+      )
+    }
+    return carving(base, cuts)
+  }
+
+  function paint(
+    role: Behavior,
+    regionIds: number[],
+    exposure = 0.9,
+    layer?: Field,
+    embedded = false,
+  ): Paint {
     const ids = new Set(regionIds)
-    const tint = behavior[role].tint
+    const target = regionIds.length ? map.regions[regionIds[0]] : undefined
+    const profile = profiles[role]
+    const tint = profile.optical.tint
+    const memory = profile.memory
     return (x, y, z) => {
-      const u = clamp(x / width + 0.5),
-        v = clamp(0.5 - y / height)
-      const i = regionCell(map, u, v),
-        r = map.regions[map.labels[i]]
-      const front = clamp((z + 0.46) * 0.85)
-      const retained = ids.has(r.id)
-      const pigment = (retained ? 0.42 : 0.12) * settings.memory
-      const light = 0.79 + 0.2 * map.depth[i] + 0.12 * map.texture[i]
-      const weight =
-        exposure *
-        settings.memory *
-        front *
-        (retained ? 0.53 + 0.47 * clamp(map.edge[i] * 2 + r.contrast * 3) : 0.025)
+      const depth = depthAt(x, y)
+      const rough = Math.sin(y * 12 + z * 6 + materialPhase) * 0.5 + 0.5
+      const wear = layer ? clamp(1 - Math.abs(layer(x, y, z)) / 0.18) : 0
+      const u = clamp(x / width + 0.5 + z * 0.035 * wear),
+        v = clamp(0.5 - y / height + Math.sin(x * 3 + materialPhase) * 0.02 * wear)
+      const index = regionCell(map, u, v)
+      const region = map.regions[map.labels[index]]
+      const front = clamp((z + 0.36) * 0.95)
+      const retained = ids.has(region.id)
+      const pigment = clamp(
+        (retained ? 0.8 : 0.26) *
+          settings.memory *
+          memory.pigment *
+          (embedded ? 1.6 : 0.85 + wear * 0.72),
+      )
+      const lamina = Math.sin((z * 0.85 + y * 0.09) * 27 + depth * 6 + materialPhase)
+      const light =
+        0.81 +
+        0.18 * map.depth[index] +
+        0.12 * map.texture[index] +
+        wear * profile.internal.strata * lamina * 0.095
+      const edge = clamp(map.edge[index] * 1.8 + region.contrast * 2.4)
+      const trace =
+        exposure * settings.memory * memory.trace * front * (retained ? 0.44 + 0.56 * edge : 0.015)
+      const revealed =
+        wear * memory.exposure * settings.memory * (0.41 + 0.52 * edge) * (0.44 + 0.56 * rough)
+      const tone = target?.color ?? region.color
+      const channel = (k: number) =>
+        mix(tint[k] * light, mix(map.color[index * 3 + k], tone[k], embedded ? 0.21 : 0.45), pigment)
       return [
-        mix(tint[0] * light, map.color[i * 3], pigment),
-        mix(tint[1] * light, map.color[i * 3 + 1], pigment),
-        mix(tint[2] * light, map.color[i * 3 + 2], pigment),
+        channel(0),
+        channel(1),
+        channel(2),
         u,
         1 - v,
-        weight,
+        embedded ? 0 : clamp(trace + revealed),
+        wear,
+        rough,
+        clamp(0.24 + memory.depth * 0.34 + depth * 0.23 + Math.abs(z) * 0.09),
       ]
     }
   }
 
-  function strongestLink(a: number, b?: number) {
-    return map.links
-      .filter((link) =>
-        b === undefined
-          ? link.a === a || link.b === a
-          : (link.a === a && link.b === b) || (link.a === b && link.b === a),
-      )
-      .sort((a, b) => b.affinity - a.affinity)[0] as RegionLink | undefined
+  function linkBetween(a: number, b: number) {
+    const low = Math.min(a, b)
+    const high = Math.max(a, b)
+    return map.links.find((link) => link.a === low && link.b === high)
+  }
+
+  function branching(region: Region, from: Vec, to: Vec, relief = 0.17) {
+    const paintRibs = paint('fiber', [region.id], 0.05, undefined, true)
+    const direction = worldDirection(region)
+    const [majorX, majorY] = [Math.cos(direction), Math.sin(direction)]
+    const halfway: Vec = [
+      mix(from[0], to[0], 0.52) + majorX * 0.09,
+      mix(from[1], to[1], 0.52) + majorY * 0.09,
+      mix(from[2], to[2], 0.49) - relief,
+    ]
+    const fork: Vec = [
+      to[0] - majorY * (0.2 + settings.complexity * 0.32),
+      to[1] + majorX * (0.2 + settings.complexity * 0.32),
+      to[2] - 0.18,
+    ]
+    const count = profiles.fiber.internal.branches
+    return [
+      growth(from, halfway, -0.12, 0.075, 3, paintRibs),
+      growth(halfway, to, -0.18, 0.049, Math.floor(count * 0.55), paintRibs),
+      growth(halfway, fork, 0.17, 0.041, settings.complexity > 0.48 ? 2 : 1, paintRibs),
+    ]
   }
 
   return {
@@ -106,8 +230,13 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
     structural,
     bias,
     body,
+    contour,
+    anchor,
+    branching,
+    matter,
+    materialPhase,
     paint,
-    strongestLink,
+    linkBetween,
     worldDirection,
     compact,
   }
@@ -120,9 +249,20 @@ export interface Pocket {
   direction: number
   region: number
   score: number
+  cells?: number[]
 }
 
+const pocketCache = new WeakMap<RegionMap, Pocket[]>()
+
 export function pockets(c: Composition): Pocket[] {
+  const cached = pocketCache.get(c.map)
+  if (cached) return cached
+  const result = findPockets(c)
+  pocketCache.set(c.map, result)
+  return result
+}
+
+function findPockets(c: Composition): Pocket[] {
   const { map, point, width, height } = c
   const labels = new Uint8Array(map.labels.length)
   const components: Pocket[] = []
@@ -177,6 +317,7 @@ export function pockets(c: Composition): Pocket[] {
       direction: 0.5 * Math.atan2(2 * xy, xx - yy),
       region: map.labels[regionCell(map, u, v)],
       score: weight / Math.sqrt(queue.length),
+      cells: queue,
     })
   }
   if (components.length) return components.sort((a, b) => b.score - a.score).slice(0, 7)
@@ -212,7 +353,14 @@ export function pocketCut(pocket: Pocket, radius: number, z: number, depth: numb
   })
 }
 
-export function delamination(from: Vec, to: Vec, fold: number, span: number, paint: Paint) {
+export function delamination(
+  from: Vec,
+  to: Vec,
+  fold: number,
+  span: number,
+  paint: Paint,
+  tension = 0.48,
+) {
   const part = new PartBuilder()
   const dx = to[0] - from[0],
     dy = to[1] - from[1]
@@ -228,10 +376,14 @@ export function delamination(from: Vec, to: Vec, fold: number, span: number, pai
       const edge = Math.sin(Math.PI * t) ** 0.6
       const x = mix(from[0], to[0], t) + sx * s * span * (0.15 + 0.85 * edge)
       const y = mix(from[1], to[1], t) + sy * s * span * (0.15 + 0.85 * edge)
-      const z = mix(from[2], to[2], t) + (fold + s * Math.cos(t * Math.PI) * 0.55) * edge
+      const strain = (1 - tension) * Math.min(length, 3) * 0.095
+      const wrinkles = Math.sin(t * Math.PI * 9 + s * 7) * (0.027 + strain) * Math.abs(s) * edge
+      const z =
+        mix(from[2], to[2], t) + (fold + s * Math.cos(t * Math.PI) * 0.55 - strain) * edge + wrinkles
       const index = part.point(x, y, z, paint(x, y, z))
-      if (i && j && !(i > 12 && i < 16 && j === columns && Math.abs(fold) > 0.31))
-        part.quad(index - columns - 2, index - columns - 1, index, index - 1)
+      const torn =
+        i > 7 && i < 24 && j > columns - 2 && Math.sin(i * 0.71 + fold) > 0.52 + tension * 0.27
+      if (i && j && !torn) part.quad(index - columns - 2, index - columns - 1, index, index - 1)
     }
   return part.finish('skin')
 }

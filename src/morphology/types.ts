@@ -5,6 +5,8 @@ export type MorphEngine = 'aggregate' | 'negative' | 'remains' | 'reverse' | 'ca
 export interface MorphSettings {
   engine: MorphEngine
   seed: number
+  materialSeed?: number
+  matter?: Behavior
   memory: number
   mass: number
   cohesion: number
@@ -16,12 +18,14 @@ export interface PartData {
   positions: Float32Array
   indices: Uint32Array
   appearance: Float32Array
+  materialData: Float32Array
 }
 export interface FormData {
   parts: PartData[]
   fieldResolution: number
   generationMs: number
   volume: number
+  boundsRetries?: number
 }
 export type Field = (x: number, y: number, z: number) => number
 export interface Body {

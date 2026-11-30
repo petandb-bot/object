@@ -1,5 +1,6 @@
 import type { Object3D } from 'three'
 import type { Features } from '../analysis/features'
+import type { Behavior } from '../morphology/types'
 import type { AnalysisPreview } from '../morphology/protocol'
 import type { TextureStyle } from '../rendering/photograph'
 import type { MaterialName } from '../rendering/materials'
@@ -12,6 +13,7 @@ export interface Design {
   seed: number
   texture?: TextureStyle
   classic?: boolean
+  matter?: Behavior
   parameters: Parameters
 }
 export interface Sculpture {

@@ -1,88 +1,99 @@
-import { behavior } from './behavior'
-import { delamination, growth, pockets, pocketCut, type Composition } from './composition'
-import { accretion, carving, erosion, solid, suspension } from './operators'
+import { profiles } from './behavior'
+import { delamination, pockets, pocketCut, type Composition } from './composition'
+import { accretion, carving, suspension } from './operators'
 import { type Plan } from './plan'
+import { surfaceNets } from './surface'
 import type { Vec } from '../engines/types'
 
 export function remains(c: Composition): Plan {
   const { settings: s, rng } = c
   const primary = c.structural[0]
-  const adjacent = c.strongestLink(primary.id)
-  const companion = adjacent
-    ? c.map.regions[adjacent.a === primary.id ? adjacent.b : adjacent.a]
-    : c.ranked[1]
+  const kind = c.matter('chalk')
+  const profile = profiles[kind]
   const surviving = [primary, ...c.structural.slice(1, 1 + Math.floor(s.complexity * 2 + rng() * 1.7))]
-  const core = c.body(primary, 'alloy', 1.14, s.mass * 0.83)
-  const [x, y, z] = core.center
-  const [a, b, d] = core.radii
-  const direction = core.direction
-  const along: Vec = [Math.cos(direction), Math.sin(direction), 0]
-  const side: Vec = [-along[1], along[0], 0]
-  const bite = rng() > 0.5 ? 1 : -1
-  const split: Vec = [
-    x + along[0] * a * bite * 0.74 + side[0] * b * 0.24,
-    y + along[1] * a * bite * 0.74 + side[1] * b * 0.24,
-    z + d * 0.24,
-  ]
-  const missing = solid({
-    center: split,
-    radii: [a * 0.49 + 0.16, b * 0.87 + 0.12, d * 1.63 + 0.14],
-    direction: direction + bite * 0.52,
-    exponent: 3.4,
-  })
+  const core = c.body(primary, kind, 1, s.mass * 0.86 + 0.08)
+  const root = c.anchor(primary, core)
+  const [x, y, z] = root
+  const [a, , d] = core.radii
+  const direction = core.direction + (rng() - 0.5) * 0.85
+  const sign = rng() > 0.5 ? 1 : -1
+  const dx = Math.cos(direction) * sign,
+    dy = Math.sin(direction) * sign
+  const main = c.contour(primary, core, kind, 1.03, 0.026)
+  let extent = 0.14
+  for (let distance = 0.14; distance <= a; distance += 0.07) {
+    if (main(x + dx * distance, y + dy * distance, z) > 0) break
+    extent = distance
+  }
+  const breakAt = extent * (0.56 + s.cohesion * 0.3)
+  const fracture = (px: number, py: number, pz: number) => {
+    const length = (px - x) * dx + (py - y) * dy
+    const fault =
+      Math.sin((px * dy - py * dx) * 3 + pz * 2) * (0.06 + profile.morphology.erosion * 0.66)
+    return breakAt - length + (pz - z) * 0.21 + fault
+  }
   const cuts = [
-    missing,
+    fracture,
     ...pockets(c)
-      .slice(0, s.complexity > 0.65 ? 2 : 1)
-      .map((p) => pocketCut(p, 0.51, -0.38, 0.83)),
+      .slice(0, s.complexity > 0.66 ? 2 : 1)
+      .map((p) => pocketCut(p, 0.4, -0.44, 0.68)),
   ]
-  const forms = [
-    core,
-    ...surviving
-      .slice(1)
-      .map((region, i) =>
-        suspension(c.body(region, 'chalk', 0.57, s.mass * 0.47), [
-          (rng() - 0.5) * 0.41,
-          (rng() - 0.5) * 0.39,
-          -i * 0.32,
-        ]),
-      ),
-  ].map(solid)
-  const field = carving(
-    erosion(
-      accretion(forms, 0.1 + s.cohesion * 0.2),
-      behavior.chalk.erosion * (0.36 + s.complexity),
-      c.bias,
-    ),
-    cuts,
+  const neighbors = surviving.slice(1)
+  const bodies = neighbors.map((region) =>
+    suspension(c.body(region, kind, 1, s.mass * 0.48), [
+      (rng() - 0.5) * 0.42,
+      (rng() - 0.5) * 0.35,
+      -0.24,
+    ]),
   )
-  const parts: Plan['parts'] = []
-  const root: Vec = [x + along[0] * a * bite * 0.29, y + along[1] * a * bite * 0.29, z - 0.25 * d]
-  const tail: Vec = [
-    split[0] + along[0] * bite * a * 0.48,
-    split[1] + along[1] * bite * a * 0.48,
-    z - 0.27,
+  const forms = [main, ...neighbors.map((region, i) => c.contour(region, bodies[i], kind, 0.81, 0.026))]
+  const field = carving(accretion(forms, profile.morphology.seam + s.cohesion * 0.14), cuts)
+  const end: Vec = [
+    x + dx * (breakAt + extent * 0.63),
+    y + dy * (breakAt + extent * 0.63),
+    z - d * 0.26,
   ]
-  parts.push(
-    growth(root, tail, -0.24, 0.047, 2 + Math.floor(s.complexity * 3), c.paint('fiber', [], 0)),
-  )
-  if (companion) {
-    const [tx, ty, tz] = c.body(companion, 'skin', 0.66, 0.2).center
+  const parts: Plan['parts'] = c.branching(primary, [x, y, z - d * 0.17], end)
+  const peelStart: Vec = [x + dx * breakAt * 0.37, y + dy * breakAt * 0.37, z + d * 0.12]
+  const companion = neighbors[0]
+  if (companion && s.complexity > 0.29) {
+    const peelEnd = c.anchor(companion, bodies[0], 0.81)
     parts.push(
       delamination(
-        [root[0], root[1], z + d * 0.62],
-        [tx, ty, tz + 0.76],
-        0.42 + c.bias,
-        0.52 + s.complexity * 0.5,
-        c.paint('skin', [primary.id, companion.id], 0.96),
+        peelStart,
+        peelEnd,
+        0.39 + c.bias,
+        0.43 + s.complexity * 0.55,
+        c.paint('skin', [primary.id, companion.id], 0.75, fracture),
+        0.71,
       ),
+    )
+  }
+  if (s.complexity > 0.39) {
+    const lamina = c.contour(primary, suspension(core, [0, 0, -0.27]), 'alloy', 0.87, -0.02)
+    // The colored layer is bounded by the same break, so it only reads where material was removed.
+    const exposed = (px: number, py: number, pz: number) =>
+      Math.max(
+        lamina(px, py, pz),
+        -fracture(px, py, pz) - 0.25,
+        fracture(px, py, pz) - 0.17,
+        Math.abs(pz - z + d * 0.37) - 0.105,
+      )
+    parts.push(
+      surfaceNets(
+        exposed,
+        c.paint('alloy', [primary.id], 0.2, fracture, true),
+        c.compact ? 29 : 40,
+        'alloy',
+        [4.2, 4.2, 2.8],
+      ).part,
     )
   }
   return {
     field,
-    behavior: 'chalk',
-    paint: c.paint('chalk', [primary.id], 0.76),
+    behavior: kind,
+    paint: c.paint(kind, [primary.id], 0.55, fracture),
     parts,
-    half: [4.4, 4.3, 2.7],
+    half: [4.3, 4.3, 2.9],
   }
 }

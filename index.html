@@ -58,8 +58,20 @@
           <p class="engine-description" id="engine-description"></p>
         </section>
         <section class="panel-section material-section">
-          <div class="section-title"><h2 id="material-label">Material</h2><span id="material-name">Original</span></div>
+          <div class="section-title"><h2 id="material-label">Finish</h2><span id="material-name">Original</span></div>
           <div id="materials" class="materials" role="group" aria-labelledby="material-label"></div>
+          <div class="texture-row" id="matter-controls" hidden>
+            <label for="matter">Matter</label>
+            <select id="matter" class="matter-select">
+              <option value="auto">Auto</option>
+              <option value="chalk">Chalk</option>
+              <option value="wax">Wax</option>
+              <option value="skin">Skin</option>
+              <option value="alloy">Alloy</option>
+              <option value="fiber">Fiber</option>
+              <option value="inclusion">Inclusion</option>
+            </select>
+          </div>
           <div class="texture-row" role="group" aria-labelledby="texture-label">
             <span id="texture-label">Texture</span>
             <div class="texture-choice">
