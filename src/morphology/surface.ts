@@ -51,6 +51,25 @@ const edges = [
   [3, 7],
 ]
 
+function columnThickness(lattice: Float32Array, stride: number, depth: number, step: number) {
+  const thickness = new Float32Array(lattice.length)
+  for (let column = 0; column < stride; column++) {
+    for (let z = 1; z < depth - 1; z++) {
+      const start = column + z * stride
+      if (lattice[start] >= 0) continue
+      const first = z
+      while (lattice[column + (z + 1) * stride] < 0) z++
+      const end = column + z * stride
+      const near = lattice[start] / (lattice[start] - lattice[start - stride])
+      const far = lattice[end] / (lattice[end] - lattice[end + stride])
+      for (let layer = first; layer <= z; layer++) {
+        thickness[column + layer * stride] = (z - first + near + far) * step
+      }
+    }
+  }
+  return thickness
+}
+
 export function surfaceNets(
   field: Field,
   paint: Paint,
@@ -104,7 +123,8 @@ export function surfaceNets(
   const vertexId = new Int32Array(lattice.length).fill(-1)
   const corners = [0, 1, nx, nx + 1, xy, xy + 1, xy + nx, xy + nx + 1]
   const output = new PartBuilder()
-  const measureThickness = profiles[material].optical.absorption > 0
+  const thickness =
+    profiles[material].optical.absorption > 0 ? columnThickness(lattice, xy, nz, step) : undefined
   for (let z = 0; z < nz - 1; z++)
     for (let y = 0; y < ny - 1; y++)
       for (let x = 0; x < nx - 1; x++) {
@@ -129,24 +149,22 @@ export function surfaceNets(
           py = (y + v / hits) * step - half[1],
           pz = (z + w / hits) * step - half[2]
         const appearance = paint(px, py, pz)
-        if (measureThickness) {
-          // Take the nearest interior column from the eight corners of the surface cell.
-          let inside = i
-          let nearest = Infinity
-          corners.forEach((offset, k) => {
-            if (lattice[i + offset] >= 0) return
-            const distance =
-              ((k & 1) - u / hits) ** 2 + (((k >> 1) & 1) - v / hits) ** 2 + ((k >> 2) - w / hits) ** 2
-            if (distance < nearest) {
-              inside = i + offset
-              nearest = distance
-            }
-          })
-          let layers = 1
-          for (const direction of [-xy, xy]) {
-            for (let cell = inside + direction; lattice[cell] < 0; cell += direction) layers++
+        if (thickness) {
+          const fx = u / hits
+          const fy = v / hits
+          const near = w / hits < 0.5 ? 0 : xy
+          const far = xy - near
+          let path = 0
+          let weights = 0
+          for (let corner = 0; corner < 4; corner++) {
+            const column = i + corners[corner]
+            const span = thickness[column + near] || thickness[column + far]
+            if (!span) continue
+            const weight = (corner & 1 ? fx : 1 - fx) * (corner & 2 ? fy : 1 - fy)
+            path += span * weight
+            weights += weight
           }
-          appearance[8] = Math.min(1, Math.max(0.07, ((layers - 0.45) * step) / 1.65))
+          appearance[8] = weights > 0.00001 ? Math.min(1, Math.max(0.05, path / weights / 1.65)) : 0.05
         }
         vertexId[i] = output.point(px, py, pz, appearance)
         const face = (a: number, b: number, c: number) => {
@@ -163,7 +181,7 @@ export function surfaceNets(
         if (x && y && lattice[i + xy] < 0 !== first) face(i - 1, i - 1 - nx, i - nx)
       }
   return {
-    part: output.finish(material),
+    part: { ...output.finish(material), closed: true },
     volume: occupied * step ** 3,
     boundsRetries: retries,
     interior,

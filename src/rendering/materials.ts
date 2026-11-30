@@ -1,4 +1,4 @@
-import { Color, DoubleSide, MeshPhysicalMaterial, ShaderMaterial } from 'three'
+import { Color, DoubleSide, MeshPhysicalMaterial, ShaderMaterial, Vector3, Vector4 } from 'three'
 
 export const materials = {
   Original: {swatch:'#ae805f', tint:0xffffff, roughness:.68, metalness:.14, opacity:1, colorMix:1, coat:.13},
@@ -15,9 +15,16 @@ export const materialNames = Object.keys(materials) as MaterialName[]
 export function surfaceMaterial(name: MaterialName, flatShading = false) {
   const p = materials[name]
   return new MeshPhysicalMaterial({
-    vertexColors: true, side: DoubleSide, flatShading, roughness: p.roughness,
-    metalness: p.metalness, clearcoat: p.coat, clearcoatRoughness: p.roughness,
-    opacity: p.opacity, transparent: p.opacity < 1, depthWrite: p.opacity === 1,
+    vertexColors: true,
+    side: DoubleSide,
+    flatShading,
+    roughness: p.roughness,
+    metalness: p.metalness,
+    clearcoat: p.coat,
+    clearcoatRoughness: p.roughness,
+    opacity: p.opacity,
+    transparent: p.opacity < 1,
+    depthWrite: p.opacity === 1,
     forceSinglePass: name !== 'Glass',
   })
 }
@@ -25,11 +32,23 @@ export function surfaceMaterial(name: MaterialName, flatShading = false) {
 export function pointMaterial(name: MaterialName, volume = false) {
   const p = materials[name]
   return new ShaderMaterial({
-    vertexColors: true, transparent: volume || p.opacity < 1, depthWrite: !volume && p.opacity === 1,
+    vertexColors: true,
+    transparent: volume || p.opacity < 1,
+    depthWrite: !volume && p.opacity === 1,
     uniforms: {
-      uPointScale: {value: 380}, uMaxPoint: {value: 30}, uTint: {value: new Color(p.tint)},
-      uColorMix: {value: p.colorMix}, uOpacity: {value: p.opacity}, uVolume: {value: Number(volume)},
-      uMetal: {value: p.metalness}, uRough: {value: p.roughness},
+      uPointScale: { value: 380 },
+      uMaxPoint: { value: 30 },
+      uTint: { value: new Color(p.tint) },
+      uColorMix: { value: p.colorMix },
+      uOpacity: { value: p.opacity },
+      uVolume: { value: Number(volume) },
+      uMetal: { value: p.metalness },
+      uRough: { value: p.roughness },
+      objectRaw: { value: 0 },
+      objectExposure: { value: 1 },
+      objectReflection: { value: new Vector3(1, 1, 1) },
+      objectPointKey: { value: new Vector4(0, 0, 1, 0) },
+      objectPointContrast: { value: 0.52 },
     },
     vertexShader: `
       attribute float aSize;
@@ -54,17 +73,26 @@ export function pointMaterial(name: MaterialName, volume = false) {
       uniform float uVolume;
       uniform float uMetal;
       uniform float uRough;
+      uniform vec3 objectReflection;
+      uniform float objectRaw;
+      uniform float objectExposure;
+      uniform vec4 objectPointKey;
+      uniform float objectPointContrast;
       void main() {
         vec2 p = gl_PointCoord * 2.0 - 1.0;
         float radius = dot(p, p);
         if (radius > 1.0) discard;
         float normalZ = sqrt(1.0 - radius);
-        float diffuse = 0.56 + 0.52 * max(0.0, dot(vec3(p.x, -p.y, normalZ), vec3(-0.38, 0.46, 0.80)));
+        vec3 key = mix(vec3(-0.38, 0.46, 0.80), normalize(mat3(viewMatrix) * objectPointKey.xyz), objectPointKey.w);
+        float diffuse = (0.91 - objectPointContrast * 0.67) +
+          objectPointContrast * max(0.0, dot(vec3(p.x, -p.y, normalZ), key));
         float shine = pow(max(0.0, normalZ - 0.37 * p.x - 0.23 * p.y), 5.0 + 20.0 * (1.0 - uRough));
-        vec3 rgb = mix(uTint * (0.44 + 0.30 * vWeight), vColor, uColorMix) * diffuse + vec3(0.025 * shine * uMetal);
+        vec3 pigment = mix(uTint * (0.44 + 0.30 * vWeight), vColor, uColorMix);
+        vec3 rgb = pigment * diffuse + vec3(0.025 * shine * uMetal * objectReflection.x);
         float alpha = mix(1.0, (1.0 - radius) * (0.16 + vWeight * 0.53), uVolume) * uOpacity;
         gl_FragColor = vec4(rgb, alpha);
         #include <tonemapping_fragment>
+        if (objectRaw > 0.5) gl_FragColor.rgb = pigment * objectExposure;
         #include <colorspace_fragment>
       }
     `,

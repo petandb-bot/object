@@ -49,7 +49,7 @@ export function buildForm(
       'wax',
       form.half,
     ).part
-    if (inclusion.indices.length) form.parts.push(inclusion)
+    if (inclusion.indices.length) form.parts.push({ ...inclusion, embedded: true })
   }
   if (!part.indices.length) throw new Error('The selected morphology has no visible surface.')
   return {

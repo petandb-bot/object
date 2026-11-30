@@ -1,11 +1,36 @@
 import {
-  ACESFilmicToneMapping, Box3, CanvasTexture, Color, DirectionalLight, HemisphereLight, PerspectiveCamera,
-  PMREMGenerator, Scene, ShaderMaterial, SRGBColorSpace, Vector3, WebGLRenderer, type Object3D,
+  ACESFilmicToneMapping,
+  Box3,
+  CanvasTexture,
+  Color,
+  DirectionalLight,
+  HemisphereLight,
+  PerspectiveCamera,
+  Mesh,
+  MeshPhysicalMaterial,
+  PMREMGenerator,
+  RectAreaLight,
+  Scene,
+  ShaderMaterial,
+  SRGBColorSpace,
+  Vector3,
+  WebGLRenderer,
+  type Object3D,
+  type WebGLRenderTarget,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { disposeMesh } from '../engines/geometry'
 import type { Sculpture } from '../engines/types'
+import {
+  baseExposure,
+  defaultLighting,
+  illumination,
+  lightResponse,
+  type Lighting,
+  type LightingState,
+} from './lighting'
+import { lightingUniforms, shadeLighting } from './light-shader'
 
 const backgrounds = {
   charcoal: ['#242421', '#20201e', '#161614'],
@@ -14,20 +39,12 @@ const backgrounds = {
   gray: ['#a6a5a0', '#969590', '#7f7e78'],
 }
 export type Background = keyof typeof backgrounds
-const illumination = {
-  studio: {ambient:1.46, environment:.45, key:[0xffead4,2.65,-3,4,4], fill:[0xdde7ef,.85,4,1,3], rim:[0xffdeb9,2.2,1,4,-4]},
-  neutral:{ambient:1.15, environment:.45, key:[0xfffaf2,2.7,-3,4,5], fill:[0xe7efff,.77,4,1,3], rim:[0xdfeaff,1.2,1,4,-4]},
-  soft:{ambient:1.70, environment:.56, key:[0xfff5e8,1.85,-3,5,5], fill:[0xe9f1ff,.9,4,2,4], rim:[0xffeedb,.91,1,3,-4]},
-  grazing:{ambient:.82, environment:.42, key:[0xf4faff,3.25,-5,1.4,2], fill:[0xffebd9,.43,4,1,4], rim:[0xddebff,1.5,1,5,-4]},
-  backlit:{ambient:.95, environment:.60, key:[0xe9f2ff,1.15,-3,4,4], fill:[0xfff0e2,.49,4,1,3], rim:[0xffedcc,3.65,1,4,-5]},
-}
-export type Lighting = keyof typeof illumination
-const startDirection = new Vector3(.54, .24, 1).normalize()
+const startDirection = new Vector3(0.54, 0.24, 1).normalize()
 
 export class Studio {
   private renderer: WebGLRenderer
   private scene = new Scene()
-  private camera = new PerspectiveCamera(38, 1, .04, 80)
+  private camera = new PerspectiveCamera(38, 1, 0.04, 80)
   private controls: OrbitControls
   private sculpture?: Object3D
   private points: ShaderMaterial[] = []
@@ -39,25 +56,30 @@ export class Studio {
   private exporting = false
   private pixelRatio = Math.min(devicePixelRatio || 1, matchMedia('(pointer:coarse)').matches ? 1.5 : 2)
   private maxPoint = 32
-  private ambient = new HemisphereLight(0xf1efe6,0x514b47,1.46)
-  private lights = [new DirectionalLight(),new DirectionalLight(),new DirectionalLight()]
-  private lighting?: Lighting
+  private ambient = new HemisphereLight(0xf1efe6, 0x514b47, 1.46)
+  private lights = [new DirectionalLight(), new DirectionalLight(), new DirectionalLight()]
+  private uniformState = lightingUniforms()
+  private lighting?: { preset: Lighting; exposure: number; reflection: number; azimuth: number }
+  private environment?: WebGLRenderTarget
+  private strip = new RectAreaLight(0xffffff, 0, 1.05, 5.5)
+  private stripReady?: Promise<void>
+  private hasStrip = false
 
-  constructor(private container: HTMLElement, onContext: (lost: boolean) => void) {
-    this.renderer = new WebGLRenderer({alpha: true, antialias: true, powerPreference: 'high-performance'})
+  constructor(
+    private container: HTMLElement,
+    onContext: (lost: boolean) => void,
+  ) {
+    this.renderer = new WebGLRenderer({
+      alpha: true,
+      antialias: true,
+      powerPreference: 'high-performance',
+    })
     this.renderer.setPixelRatio(this.pixelRatio)
     this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.toneMapping = ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.18
-    const gl = this.renderer.getContext()
-    this.maxPoint = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1]
+    this.updateContext()
     this.scene.add(this.ambient, ...this.lights)
-    const environment = new RoomEnvironment()
-    const generator = new PMREMGenerator(this.renderer)
-    this.scene.environment = generator.fromScene(environment, .06).texture
-    this.setLighting('studio')
-    generator.dispose()
-    environment.dispose()
+    this.setLighting('studio', defaultLighting)
     this.setBackground('charcoal')
 
     const canvas = this.renderer.domElement
@@ -67,45 +89,110 @@ export class Studio {
     this.camera.position.copy(startDirection).multiplyScalar(7)
     this.controls = new OrbitControls(this.camera, canvas)
     this.controls.enableDamping = true
-    this.controls.dampingFactor = .09
-    this.controls.rotateSpeed = .58
-    this.controls.zoomSpeed = .65
-    this.controls.autoRotateSpeed = .62
-    this.controls.minDistance = .38
+    this.controls.dampingFactor = 0.09
+    this.controls.rotateSpeed = 0.58
+    this.controls.zoomSpeed = 0.65
+    this.controls.autoRotateSpeed = 0.62
+    this.controls.minDistance = 0.38
     this.controls.maxDistance = 45
-    this.controls.addEventListener('change', () => this.dirty = true)
+    this.controls.addEventListener('change', () => (this.dirty = true))
     canvas.addEventListener('keydown', this.keyboard)
-    canvas.addEventListener('webglcontextlost', event => {
+    canvas.addEventListener('webglcontextlost', (event) => {
       event.preventDefault()
       this.lost = true
       onContext(true)
     })
     canvas.addEventListener('webglcontextrestored', () => {
       this.lost = false
+      this.updateContext()
       this.resize()
       onContext(false)
     })
     new ResizeObserver(this.resize).observe(container)
     this.resize()
     this.frame = requestAnimationFrame(this.renderFrame)
-    window.addEventListener('pagehide', event => {
+    window.addEventListener('pagehide', (event) => {
       if (!event.persisted) cancelAnimationFrame(this.frame)
     })
   }
 
-  setLighting(name: Lighting) {
-    if (this.lighting === name) return
-    const preset = illumination[name]
-    this.lighting = name
-    this.ambient.intensity = preset.ambient
-    this.scene.environmentIntensity = preset.environment
-    for (const [index, [color,intensity,x,y,z]] of [preset.key,preset.fill,preset.rim].entries()) {
+  private updateContext() {
+    const gl = this.renderer.getContext()
+    this.maxPoint = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1]
+    this.environment?.dispose()
+    const room = new RoomEnvironment()
+    const generator = new PMREMGenerator(this.renderer)
+    this.environment = generator.fromScene(room, 0.06)
+    this.scene.environment = this.environment.texture
+    generator.dispose()
+    room.dispose()
+  }
+
+  setLighting(preset: Lighting, { exposure, reflection, azimuth }: Readonly<LightingState>) {
+    const previous = this.lighting
+    if (
+      previous?.preset === preset &&
+      previous.exposure === exposure &&
+      previous.reflection === reflection &&
+      previous.azimuth === azimuth
+    )
+      return
+    this.lighting = { preset, exposure, reflection, azimuth }
+    const rig = illumination[preset]
+    const gain = 2 ** exposure
+    this.renderer.toneMappingExposure = baseExposure * gain
+    this.uniformState.objectRaw.value = Number(preset === 'raw')
+    this.uniformState.objectExposure.value = gain
+    this.uniformState.objectReflection.value.set(...lightResponse(preset, reflection))
+    this.ambient.intensity = rig.ambient
+    const [sky, ground] = 'hemisphere' in rig ? rig.hemisphere : [0xf1efe6, 0x514b47]
+    this.ambient.color.setHex(sky)
+    this.ambient.groundColor.setHex(ground)
+    this.scene.environmentIntensity = rig.environment
+
+    const angle = (azimuth * Math.PI) / 180
+    const cos = Math.cos(angle)
+    const sin = Math.sin(angle)
+    for (const [index, [color, intensity, x, y, z]] of [rig.key, rig.fill, rig.rim].entries()) {
       const light = this.lights[index]
       light.color.setHex(color)
-      light.intensity = intensity
-      light.position.set(x,y,z)
+      light.intensity = preset === 'strip' && index === 0 ? 0 : intensity
+      if (index === 0) light.position.set(x * cos + z * sin, y, z * cos - x * sin)
+      else light.position.set(x, y, z)
     }
+    const key = this.lights[0].position
+    const usePointRig = Number(azimuth !== 0 || 'response' in rig)
+    this.uniformState.objectPointKey.value.set(key.x, key.y, key.z, usePointRig)
+    this.uniformState.objectPointContrast.value =
+      preset === 'single' ? 0.74 : preset === 'diffuse' || preset === 'archive' ? 0.31 : 0.52
+    if (preset === 'strip') {
+      this.strip.color.setHex(rig.key[0])
+      this.strip.intensity = rig.key[1]
+      this.strip.position.copy(key)
+      this.strip.lookAt(0, 0, 0)
+      if (this.hasStrip) this.scene.add(this.strip)
+      else this.prepareStrip()
+    } else this.scene.remove(this.strip)
     this.dirty = true
+  }
+
+  private prepareStrip() {
+    this.stripReady ??= import('three/addons/lights/RectAreaLightUniformsLib.js')
+      .then(({ RectAreaLightUniformsLib }) => {
+        RectAreaLightUniformsLib.init()
+        this.hasStrip = true
+        if (this.lighting?.preset === 'strip') {
+          this.scene.add(this.strip)
+          this.dirty = true
+        }
+      })
+      .catch(() => {
+        this.stripReady = undefined
+        if (this.lighting?.preset === 'strip') {
+          this.lights[0].intensity = 1.55
+          this.dirty = true
+        }
+      })
   }
 
   setBackground(name: Background) {
@@ -119,7 +206,7 @@ export class Studio {
     }
     const gradient = context.createRadialGradient(120, 116, 0, 128, 128, 184)
     gradient.addColorStop(0, stops[0])
-    gradient.addColorStop(.53, stops[1])
+    gradient.addColorStop(0.53, stops[1])
     gradient.addColorStop(1, stops[2])
     context.fillStyle = gradient
     context.fillRect(0, 0, 256, 256)
@@ -152,9 +239,15 @@ export class Studio {
     this.bounds = box.clone().translate(center.negate())
     this.scene.add(this.sculpture)
     this.points = []
-    this.sculpture.traverse(child => {
-      if ('material' in child && child.material instanceof ShaderMaterial && child.material.uniforms.uPointScale)
+    this.sculpture.traverse((child) => {
+      if (!('material' in child)) return
+      if (child.material instanceof ShaderMaterial && child.material.uniforms.uPointScale) {
+        Object.assign(child.material.uniforms, this.uniformState)
         this.points.push(child.material)
+      }
+      if (child instanceof Mesh && child.material instanceof MeshPhysicalMaterial) {
+        shadeLighting(child.material, this.uniformState)
+      }
     })
     this.setPointScale(this.container.clientHeight * this.pixelRatio, this.pixelRatio)
     if (fit) this.fitView()
@@ -169,16 +262,18 @@ export class Studio {
     if (!this.bounds) return
     const right = new Vector3().crossVectors(this.camera.up, direction).normalize()
     const up = new Vector3().crossVectors(direction, right).normalize()
-    const tangent = Math.tan(this.camera.fov * Math.PI / 360)
-    const {min, max} = this.bounds
+    const tangent = Math.tan((this.camera.fov * Math.PI) / 360)
+    const { min, max } = this.bounds
     let distance = 0
-    for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
-      const p = new Vector3(x, y, z)
-      const horizontal = Math.abs(p.dot(right)) / (tangent * this.camera.aspect * .86)
-      const vertical = Math.abs(p.dot(up)) / (tangent * .79)
-      distance = Math.max(distance, Math.max(horizontal, vertical) + p.dot(direction))
-    }
-    const {autoRotate, enableDamping} = this.controls
+    for (const x of [min.x, max.x])
+      for (const y of [min.y, max.y])
+        for (const z of [min.z, max.z]) {
+          const p = new Vector3(x, y, z)
+          const horizontal = Math.abs(p.dot(right)) / (tangent * this.camera.aspect * 0.86)
+          const vertical = Math.abs(p.dot(up)) / (tangent * 0.79)
+          distance = Math.max(distance, Math.max(horizontal, vertical) + p.dot(direction))
+        }
+    const { autoRotate, enableDamping } = this.controls
     this.controls.autoRotate = false
     this.controls.enableDamping = false
     this.controls.update()
@@ -192,22 +287,23 @@ export class Studio {
 
   private resize = () => {
     if (this.exporting || this.lost) return
-    const {clientWidth: width, clientHeight: height} = this.container
+    const { clientWidth: width, clientHeight: height } = this.container
     if (!width || !height) return
     const ratio = width / height
-    const fit = Math.abs(Math.log(ratio / this.camera.aspect)) > .35
+    const fit = Math.abs(Math.log(ratio / this.camera.aspect)) > 0.35
     this.camera.aspect = ratio
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(width, height, false)
     this.setPointScale(height * this.pixelRatio, this.pixelRatio)
-    if (fit && this.bounds) this.fitView(this.camera.position.clone().sub(this.controls.target).normalize())
+    if (fit && this.bounds)
+      this.fitView(this.camera.position.clone().sub(this.controls.target).normalize())
     this.dirty = true
   }
 
   private setPointScale(height: number, scale: number) {
     for (const points of this.points) {
-      points.uniforms.uPointScale.value = height / (2 * Math.tan(this.camera.fov * Math.PI / 360))
-      points.uniforms.uMaxPoint.value = Math.min(this.maxPoint, height * .036 + scale)
+      points.uniforms.uPointScale.value = height / (2 * Math.tan((this.camera.fov * Math.PI) / 360))
+      points.uniforms.uMaxPoint.value = Math.min(this.maxPoint, height * 0.036 + scale)
     }
   }
 
@@ -222,17 +318,19 @@ export class Studio {
 
   private keyboard = (event: KeyboardEvent) => {
     const offset = this.camera.position.clone().sub(this.controls.target)
-    const horizontal = event.key === 'ArrowLeft' ? -.08 : event.key === 'ArrowRight' ? .08 : 0
-    const vertical = event.key === 'ArrowUp' ? .08 : event.key === 'ArrowDown' ? -.08 : 0
-    const zoom = event.key === '+' || event.key === '=' ? .9 : event.key === '-' ? 1.11 : 1
+    const horizontal = event.key === 'ArrowLeft' ? -0.08 : event.key === 'ArrowRight' ? 0.08 : 0
+    const vertical = event.key === 'ArrowUp' ? 0.08 : event.key === 'ArrowDown' ? -0.08 : 0
+    const zoom = event.key === '+' || event.key === '=' ? 0.9 : event.key === '-' ? 1.11 : 1
     if (!horizontal && !vertical && zoom === 1) return
     event.preventDefault()
     offset.applyAxisAngle(this.camera.up, horizontal)
     const right = this.camera.up.clone().cross(offset).normalize()
-    if (Math.abs(offset.clone().normalize().dot(this.camera.up)) < .97 || vertical * offset.y < 0) {
+    if (Math.abs(offset.clone().normalize().dot(this.camera.up)) < 0.97 || vertical * offset.y < 0) {
       offset.applyAxisAngle(right, -vertical)
     }
-    offset.setLength(Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, offset.length() * zoom)))
+    offset.setLength(
+      Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, offset.length() * zoom)),
+    )
     this.camera.position.copy(this.controls.target).add(offset)
     this.controls.update()
     this.dirty = true
@@ -244,9 +342,12 @@ export class Studio {
     const width = ratio >= 1 ? edge : Math.max(1, Math.round(edge * ratio))
     const height = ratio >= 1 ? Math.max(1, Math.round(edge / ratio)) : edge
     const gl = this.renderer.getContext()
-    if (edge > gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) throw new Error('Choose a smaller PNG size on this device.')
+    if (edge > gl.getParameter(gl.MAX_RENDERBUFFER_SIZE))
+      throw new Error('Choose a smaller PNG size on this device.')
     this.exporting = true
     try {
+      if (this.lighting?.preset === 'strip') await this.stripReady
+      if (this.lost) throw new Error('The viewport is unavailable.')
       this.renderer.setPixelRatio(1)
       this.renderer.setSize(width, height, false)
       if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height) {
@@ -260,9 +361,9 @@ export class Studio {
       } finally {
         this.scene.background = background
       }
-      return new Promise<{blob: Blob; width: number; height: number}>((resolve, reject) => {
-        this.renderer.domElement.toBlob(blob => {
-          if (blob) resolve({blob, width, height})
+      return new Promise<{ blob: Blob; width: number; height: number }>((resolve, reject) => {
+        this.renderer.domElement.toBlob((blob) => {
+          if (blob) resolve({ blob, width, height })
           else reject(new Error('PNG export failed. Try 2048 px.'))
         }, 'image/png')
       })
