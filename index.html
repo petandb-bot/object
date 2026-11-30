@@ -51,6 +51,10 @@
         <section class="panel-section">
           <h2 id="engine-label">Engine</h2>
           <div id="engines" class="engines" role="group" aria-labelledby="engine-label"></div>
+          <label class="engine-group-label" for="morphology-engine">Morphology</label>
+          <select id="morphology-engine" class="morphology-select">
+            <option value="">Choose a morphology engine</option>
+          </select>
           <p class="engine-description" id="engine-description"></p>
         </section>
         <section class="panel-section material-section">
@@ -77,7 +81,17 @@
             <select id="png-background"><option value="scene">Match scene</option><option value="transparent">Transparent</option></select>
             <label for="resolution">PNG long edge</label>
             <select id="resolution"><option value="2048">2048 px</option><option value="4096">4096 px</option></select>
+            <label for="lighting">Lighting</label>
+            <select id="lighting"><option value="auto">Auto</option><option value="studio">Warm studio</option><option value="neutral">Neutral</option><option value="soft">Soft</option><option value="grazing">Grazing</option><option value="backlit">Backlit</option></select>
+            <label for="classic-form" hidden>Cast / Effigy form</label>
+            <select id="classic-form" hidden><option value="regional">Regional</option><option value="classic">Classic</option></select>
             <label for="spin">Auto-rotate</label><input type="checkbox" id="spin">
+            <details class="analysis-details" id="analysis-details">
+              <summary>Region analysis</summary>
+              <canvas id="analysis-map" hidden aria-label="Image regions and shared boundaries"></canvas>
+              <p id="analysis-data">Waiting for an image.</p>
+              <p id="composition-data" hidden></p>
+            </details>
             <button class="button depth-action" id="depth-open">Import depth map</button>
             <input type="file" id="depth-file" accept="image/*" hidden>
             <button class="button depth-action" id="retry" hidden>Retry AI depth</button>

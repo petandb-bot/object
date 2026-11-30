@@ -1,0 +1,72 @@
+import { decompose, type RegionMap } from '../analysis/regions'
+import { aggregate } from '../morphology/aggregate'
+import { negative } from '../morphology/negative'
+import { remains } from '../morphology/remains'
+import { reverse } from '../morphology/reverse'
+import { castForm, effigyForm } from '../morphology/classics'
+import { buildForm } from '../morphology/plan'
+import type { Request, Response } from '../morphology/protocol'
+
+const plans = { aggregate, negative, remains, reverse, cast: castForm, effigy: effigyForm }
+let map: RegionMap | undefined
+let revision = -1
+let compact = false
+
+function send(message: Response, transfer: Transferable[] = []) {
+  self.postMessage(message, { transfer })
+}
+
+self.onmessage = ({ data }: MessageEvent<Request>) => {
+  try {
+    if (data.type === 'analysis') {
+      map = undefined
+      revision = data.revision
+      compact = data.compact
+      const start = performance.now()
+      map = decompose(data.features, compact ? 51 : 68)
+      const { width, height, labels, voidness, links } = map
+      const regions = map.regions.map(
+        ({ id, centroid, direction, elongation, role, color, boundary }) => ({
+          id,
+          centroid,
+          direction,
+          elongation,
+          role,
+          color,
+          boundary,
+        }),
+      )
+      send({
+        type: 'analysis',
+        revision,
+        preview: {
+          width,
+          height,
+          labels,
+          regions,
+          voidness,
+          links,
+          analysisMs: performance.now() - start,
+        },
+      })
+      return
+    }
+    const plan = plans[data.settings.engine as keyof typeof plans]
+    if (!map || data.revision !== revision || !plan)
+      throw new Error('Morphology analysis is unavailable.')
+    const form = buildForm(map, data.settings, compact, plan)
+    const transfer = form.parts.flatMap((part) => [
+      part.positions.buffer,
+      part.indices.buffer,
+      part.appearance.buffer,
+    ])
+    send({ type: 'form', revision, id: data.id, form }, transfer)
+  } catch (error) {
+    send({
+      type: 'error',
+      revision: data.revision,
+      id: data.type === 'form' ? data.id : undefined,
+      message: error instanceof Error ? error.message : 'Morphology worker failed.',
+    })
+  }
+}
