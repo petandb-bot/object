@@ -1,3 +1,4 @@
+import { variation } from '../analysis/random'
 import type { Design } from '../engines/types'
 import type { MorphEngine, MorphSettings } from './types'
 export const experimental = {
@@ -25,6 +26,8 @@ export function morphSettings(design: Design): MorphSettings | undefined {
   return {
     engine: design.engine as MorphEngine,
     seed: design.seed,
+    materialSeed: Math.floor(variation(design.seed, 129, 853) * 4294967296),
+    matter: design.matter,
     memory: integrity,
     mass: depth,
     cohesion: density,

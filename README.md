@@ -1,6 +1,6 @@
 # object
 
-object is a browser studio that uses photographs as raw material for sculpture. A bundled sandstone scene opens with precomputed depth. Open or drop a photo, or use the camera on a secure origin. Pick an engine and a material, and use the Texture control to switch between the fine photograph and the sampled Grain finish. Shape the result with Depth, Integrity, Density, and Structure. Mutate makes a new seeded variation and Undo restores the previous design. Drag to orbit, scroll or pinch to zoom, and use Reset View to return to the front. Photo saves the current view as a PNG with a 2048 or 4096 px long edge. Set PNG background to Transparent in Studio settings for an alpha-channel export.
+object is a browser studio that uses photographs as raw material for sculpture. A bundled sandstone scene opens with precomputed depth. Open or drop a photo, or use the camera on a secure origin. Pick an engine and a Finish, and use the Texture control to switch between the fine photograph and the sampled Grain finish. Shape the result with Depth, Integrity, Density, and Structure. Mutate makes a new seeded variation and Undo restores the previous design. Drag to orbit, scroll or pinch to zoom, and use Reset View to return to the front. Photo saves the current view as a PNG with a 2048 or 4096 px long edge. Set PNG background to Transparent in Studio settings for an alpha-channel export.
 
 ## Run
 
@@ -14,11 +14,35 @@ npm run build
 npm run preview
 ```
 
-## Morphology review
+## Material Intelligence
 
-Select **Aggregate**, **Negative**, **Remains**, or **Reverse** under **Morphology**. Adjust **Mass**, **Memory**, **Cohesion**, and **Complexity**. Mutate changes the seeded composition, including the selection of masses, joins and openings. Cast and Effigy offer Regional and Classic forms in Studio settings. The same menu provides lighting presets and a **Region analysis** overlay with adjacency, timing and field resolution.
+Select **Aggregate**, **Negative**, **Remains**, or **Reverse** under **Morphology**. Regional Cast and Effigy share the same materials. Their Classic forms are still available in Studio settings.
 
-A review build is available as the **object-morphology-preview** artifact from the **Morphology review** workflow. Extract it and serve the directory over HTTP, for example with `python3 -m http.server`. The [review grid](docs/morphology-review.webp) shows the same sample from two views and after a seeded mutation. The production Pages workflow runs on `main`. The pre-development baseline is tagged `stable-before-morphology`.
+**Matter** shapes mass, folds, cavities, and supporting structures. **Finish** changes color and reflectance and reuses the current geometry. Auto chooses Matter from the engine and the source. Mutate advances the structural seed and its independently derived material seed. Undo restores the previous design. Studio settings offers lighting presets and a **Region analysis** overlay with adjacency, generation time, and field resolution.
+
+| Matter | Structure |
+| --- | --- |
+| Chalk | Cohesive, matte fragments with erosion and pores concentrated near image edges. |
+| Wax | Thick, sagging casts with smoother joins, buried color, and a hard core in Aggregate. |
+| Skin | Thin folds and torn membranes held between solid supports. |
+| Alloy | Hard folds and compressed sections with directional sheen and local oxidation. |
+| Fiber | Tapered bundles with shared junctions that bridge masses or emerge from a fracture. |
+| Inclusion | A translucent enclosure with recessed pigment geometry and varying optical thickness. |
+
+The [Matter comparison](docs/material-review.webp) keeps the photo, engine, seed, and lighting fixed through six materials and three views. The [Morphology comparison](docs/morphology-phase2-review.webp) shows the effect of the four engines, three views, and a seeded mutation on different sources. The previous version is tagged [stable-morphology](https://github.com/petandb-bot/object/tree/stable-morphology).
+
+### Review build
+
+Download **object-material-intelligence-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
+
+To regenerate the browser captures, start `npm run preview` after building. Install Playwright with `npm install --no-save --package-lock=false playwright` and `npx playwright install chromium`. The capture script takes the app URL, an output directory, and at least two local photos. It always includes the bundled sandstone sample.
+
+```sh
+node scripts/capture-material-review.mjs http://localhost:4173/ /tmp/object-review astronaut.png rocket.jpg coffee.png
+python3 scripts/make-review-sheets.py /tmp/object-review .
+```
+
+The sheet script requires Pillow 10.1 or newer. The three review photos are available from the [scikit-image sample directory](https://github.com/scikit-image/scikit-image/tree/v0.25.2/skimage/data).
 
 ## Engines
 
@@ -42,13 +66,13 @@ A review build is available as the **object-morphology-preview** artifact from t
 - `src/analysis/` decodes oriented images, aligns model depth with the source grid, clips depth percentiles, and caches shared image features.
 - `src/workers/depth.ts` runs Transformers.js with ONNX Runtime Web and [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small) at a pinned revision. It tries WebGPU, then single-threaded WASM. The initial model download uses Hugging Face. Photo pixels stay in browser memory.
 - `src/analysis/regions.ts` clusters the depth and color grid and measures boundaries, orientations, voids, and adjacency.
-- `src/morphology/` builds seeded compositions from the graph, combines implicit solids and explicit membranes and fibers, and assembles their surfaces and particles.
+- `src/morphology/` caches signed distances from connected region and void masks. Local depth varies the thickness of the extruded contours. Surface Nets expands a sampled axis when the solid touches the lattice boundary. The same composition combines these fields with anchored membranes and fiber bundles.
 - `src/workers/morphology.ts` caches the decomposition per depth revision and transfers typed mesh buffers. The main thread coalesces rapid edits and caches the most recent form for appearance changes.
 - `src/engines/` contains the classic generators. Identical analysis, device budget, settings and seed produce the same geometry.
 - `src/rendering/` handles Three.js/WebGL 2, material properties, camera controls, replacement and disposal of geometry, and PNG capture.
 - `public/samples/` contains an original generated photograph and its precomputed AI depth.
 
-Photo textures are sampled separately from the geometry grid, up to 3072 px on desktop and 2048 px on compact devices. The Original material preserves more of the source color and contrast on front-facing photo textures. Point-cloud engines use sampled color. Depth is relative, with nearer values larger. Approximate luminance-based depth is labeled while inference runs or after a failure. Studio settings accepts an aligned grayscale depth map (white is near) and offers an AI retry after failure.
+Photo textures are sampled separately from the geometry grid, up to 3072 px on desktop and 2048 px on compact devices. Original Finish preserves more of the source color and contrast. Regional forms keep sparse photo traces, embed pigment from the source, and reveal color along eroded layers. Point-cloud engines use sampled color. Depth is relative, with nearer values larger. Approximate luminance-based depth is labeled while inference runs or after a failure. Studio settings accepts an aligned grayscale depth map (white is near) and offers an AI retry after failure.
 
 ## GitHub Pages
 
@@ -56,8 +80,8 @@ Push the source to the `main` branch of your GitHub repository. In **Settings �
 
 ## Limits
 
-WebGL 2 is required. WebGPU availability, device memory, and browser image decoding determine the usable inputs and inference path. The first AI run needs network access. Larger PNGs can exceed device limits. Depth-derived gaps are artistic estimates. Small openings can close at low grid resolutions. Translucent surfaces and splats use approximate compositing. Camera capture requires HTTPS or localhost and browser permission. Video and 3D export are future work.
+WebGL 2 is required. WebGPU availability, device memory, and browser image decoding determine the usable inputs and inference path. The first AI run needs network access. Larger PNGs can exceed device limits. Depth-derived gaps are artistic estimates. The compact grid can close narrow openings. Translucent Matter uses alpha compositing with attenuation estimated from the sampled thickness of the mesh. Nested transparent parts can show sorting artifacts. Refraction and multiple scattering remain future work. Camera capture requires HTTPS or localhost and browser permission. Video and 3D export are future work.
 
 ## Credits
 
-The bundled landscape was generated for this project. Inter and IBM Plex Mono are distributed under the SIL Open Font License. Bootstrap Icons is distributed under the MIT License. License texts are in `public/fonts/`.
+The bundled landscape was generated for this project. The review also uses the NASA Eileen Collins portrait, the SpaceX Falcon 9 launch, and Rachel Michetti’s CC0 coffee photo, distributed in [scikit-image’s sample data](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py). Inter and IBM Plex Mono are distributed under the SIL Open Font License. Bootstrap Icons is distributed under the MIT License. License texts are in `public/fonts/`.

@@ -59,6 +59,7 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
       part.positions.buffer,
       part.indices.buffer,
       part.appearance.buffer,
+      part.materialData.buffer,
     ])
     send({ type: 'form', revision, id: data.id, form }, transfer)
   } catch (error) {

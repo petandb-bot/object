@@ -1,5 +1,7 @@
 import { clamp } from '../analysis/features'
-import { delamination, growth, pockets, pocketCut, type Composition } from './composition'
+import { mix } from '../analysis/random'
+import { profiles } from './behavior'
+import { delamination, pockets, pocketCut, type Composition } from './composition'
 import { accretion, bridging, carving, solid } from './operators'
 import { fallbackPocket, type Plan } from './plan'
 import { surfaceNets } from './surface'
@@ -7,94 +9,114 @@ import type { Vec } from '../engines/types'
 
 export function reverse(c: Composition): Plan {
   const { settings: s, rng } = c
+  const kind = c.matter('chalk')
+  const profile = profiles[kind]
   const image = c.structural.slice(0, 2 + Math.floor(s.memory * 3 + rng() * 2))
-  const slabs = image.map((r) => c.body(r, 'chalk', 1.04, 0.02 + s.mass * 0.21))
-  const mask = accretion(
-    slabs.map((body) =>
-      solid({ ...body, center: [body.center[0], body.center[1], 0.29 + body.center[2] * 0.19] }),
-    ),
-    0.12 + s.cohesion * 0.16,
-  )
-  const face = (x: number, y: number, z: number) => {
-    return mask(x, y, z - (c.depthAt(x, y) - 0.5) * (0.25 + s.memory * 0.55))
-  }
   const main = image[0]
-  const [x, y] = slabs[0].center
-  const anchor: Vec = [x, y, 0.1]
-  const back: Vec = [x - (0.3 + c.bias) * 1.5, y - 0.44, -0.66 - s.mass * 0.92]
+  const slabs = image.map((region) => {
+    const body = c.body(region, kind, 1, 0.04 + s.mass * 0.29)
+    body.center[2] = 0.36 + body.center[2] * 0.27
+    return body
+  })
+  const face = image.map((region, i) => c.contour(region, slabs[i], kind, 1, i === 0 ? 0.06 : 0))
+  const origin = c.anchor(main, slabs[0])
+  const sign = rng() < 0.5 ? -1 : 1
+  const back: Vec = [
+    origin[0] + sign * (0.44 + Math.abs(c.bias)),
+    origin[1] - 0.34 - rng() * 0.3,
+    -0.83 - s.mass * 0.79,
+  ]
   const spine = solid({
     center: back,
-    radii: [0.38 + s.mass * 0.24, 0.56 + s.mass * 0.25, 0.5 + s.mass * 0.24],
+    radii: [0.35 + s.mass * 0.25, 0.52 + s.mass * 0.24, 0.48 + s.mass * 0.23],
     direction: c.worldDirection(main),
-    exponent: 3.9,
+    exponent: 3.5,
   })
-  const supports = [bridging(anchor, back, 0.26 + s.mass * 0.15)]
+  const shoulder: Vec = [back[0] - sign * 0.71, back[1] + 0.51, back[2] - 0.25]
+  const supports = [
+    bridging(origin, back, 0.24 + s.mass * 0.17),
+    bridging(back, shoulder, 0.18 + s.cohesion * 0.1),
+  ]
   const parts: Plan['parts'] = []
-  for (const r of image.slice(1, 3)) {
-    const direction = c.worldDirection(r)
-    const [px, py] = c.point(r.centroid[0], r.centroid[1], 0)
-    const near: Vec = [px, py, 0.1]
-    const junction: Vec = [
-      (px + back[0]) * 0.5 + 0.23 * Math.cos(direction),
-      (py + back[1]) * 0.5 + 0.23 * Math.sin(direction),
-      back[2] - 0.18,
-    ]
-    supports.push(bridging(near, junction, 0.16 + s.cohesion * 0.12))
-    parts.push(
-      growth(junction, back, 0.26, 0.055, 2 + Math.floor(s.complexity * 2), c.paint('fiber', [], 0)),
+  const secondary = image
+    .slice(1, 3)
+    .sort(
+      (a, b) =>
+        (c.linkBetween(main.id, b.id)?.affinity ?? 0) - (c.linkBetween(main.id, a.id)?.affinity ?? 0),
     )
+  for (const [index, region] of secondary.entries()) {
+    const anchor = c.anchor(region, slabs[image.indexOf(region)])
+    const joint: Vec = [
+      mix(back[0], anchor[0], 0.36) + sign * 0.12,
+      mix(back[1], anchor[1], 0.38) + index * 0.23,
+      back[2] + 0.28,
+    ]
+    supports.push(bridging(anchor, joint, 0.15 + s.cohesion * 0.13), bridging(joint, back, 0.18))
+    if (index === 0 || s.complexity > 0.69) {
+      const end: Vec = [
+        shoulder[0] - sign * (0.27 + index * 0.22),
+        shoulder[1] + 0.19 + index * 0.4,
+        shoulder[2] - 0.16,
+      ]
+      parts.push(...c.branching(region, joint, end))
+    }
   }
   const recesses = pockets(c)
-  const cut = (recesses.length ? recesses : [fallbackPocket(c)])
+  const cuts = (recesses.length ? recesses : [fallbackPocket(c)])
     .slice(0, 1 + Math.floor(s.complexity * 2))
-    .map((p) => pocketCut(p, 0.7, -0.4, 0.63 + s.mass * 0.35))
-  const foldingMembrane = delamination(
-    [back[0] - 0.19, back[1], back[2] - 0.21],
-    [anchor[0] + 0.62, anchor[1] + 0.9, -0.25],
-    -0.35 + c.bias,
-    1.08 + s.complexity * 0.3,
-    c.paint('skin', [], 0),
+    .map((p) => pocketCut(p, 0.54 + s.complexity * 0.17, back[2] - 0.36, 0.53 + s.mass * 0.35))
+  cuts.push(
+    solid({
+      center: [back[0] + sign * 0.13, back[1] + 0.13, back[2] - 0.35],
+      radii: [0.18 + s.complexity * 0.1, 0.25 + s.complexity * 0.12, 0.45],
+      direction: c.worldDirection(main) + c.bias,
+      exponent: 3,
+    }),
   )
-  parts.push(foldingMembrane)
-  if (s.complexity > 0.39) {
-    const seed = solid({
-      center: [back[0] + 0.25, back[1] + 0.39, back[2] - 0.26],
-      radii: [0.23, 0.36, 0.32],
-      direction: c.bias,
-      exponent: 2.2,
-    })
-    const cover = solid({
-      center: [back[0] + 0.25, back[1] + 0.42, back[2] - 0.26],
-      radii: [0.32, 0.44, 0.42],
-      direction: c.bias,
-      exponent: 2.3,
-    })
-    const resolution = c.compact ? 28 : 38
-    parts.push(surfaceNets(seed, c.paint('alloy', [], 0), resolution, 'wax', [3.2, 3.2, 2.9]).part)
+  const rim = secondary.length ? c.anchor(secondary[0], slabs[image.indexOf(secondary[0])]) : origin
+  parts.push(
+    delamination(
+      shoulder,
+      rim,
+      -0.52 - Math.abs(c.bias),
+      0.85 + s.complexity * 0.44,
+      c.paint('skin', [main.id], 0.14, cuts[0]),
+      profile.morphology.tension,
+    ),
+  )
+
+  if (s.complexity > 0.36) {
+    const center: Vec = [back[0] + sign * 0.23, back[1] + 0.37, back[2] - 0.34]
+    const enclosure = solid({ center, radii: [0.34, 0.46, 0.42], direction: c.bias, exponent: 2.7 })
+    const resolution = c.compact ? 34 : 43
+    const bounds: Vec = [4.1, 4.1, 2.9]
+    const pigment = (x: number, y: number, z: number) =>
+      Math.max(enclosure(x, y, z) + 0.11, Math.abs(y - center[1] + (z - center[2]) * 0.53) - 0.14)
     parts.push(
-      surfaceNets(
-        cover,
-        c.paint('inclusion', [main.id], 0.14),
-        resolution,
-        'inclusion',
-        [3.2, 3.2, 2.9],
-      ).part,
+      surfaceNets(pigment, c.paint('wax', [main.id], 0, undefined, true), resolution, 'wax', bounds)
+        .part,
+      surfaceNets(enclosure, c.paint('inclusion', [main.id], 0.06), resolution, 'inclusion', bounds)
+        .part,
     )
   }
-  const field = carving(accretion([face, spine, ...supports], 0.15 + s.cohesion * 0.19), cut)
+  const field = carving(
+    accretion([...face, spine, ...supports], profile.morphology.seam + s.cohesion * 0.17),
+    cuts,
+  )
   const source = c.paint(
-    'chalk',
+    kind,
     image.map((r) => r.id),
     1,
+    cuts[0],
   )
   return {
     field,
-    behavior: 'chalk',
+    behavior: kind,
     parts,
     half: [4.3, 4.3, 3.2],
     paint: (x, y, z) => {
       const color = source(x, y, z)
-      color[5] *= clamp((z + 0.12) * 2.42)
+      color[5] *= clamp((z + 0.29) * 1.86)
       return color
     },
   }

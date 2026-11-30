@@ -1,47 +1,80 @@
+import { profiles } from './behavior'
 import { pockets, pocketCut, type Composition } from './composition'
+import { extrudeMask, maskDistance } from './masks'
 import { accretion, carving, folding, solid } from './operators'
 import { fallbackPocket, type Plan } from './plan'
 import type { Vec } from '../engines/types'
 
 export function negative(c: Composition): Plan {
   const { settings: s, rng } = c
+  const kind = c.matter('chalk')
+  const profile = profiles[kind].morphology
   const gaps = pockets(c)
-  const openings = gaps.length ? gaps : [fallbackPocket(c)]
-  const selected = openings.slice(0, 2 + Math.floor(s.complexity * 2 + rng() * 2))
-  const masses = selected.map((p, i) => {
-    const z = p.center[2] + (rng() - 0.5) * 0.6 * (1 - s.memory * 0.7)
-    const width = p.radii[0] * (1.17 + s.mass * 0.41) + 0.14
-    const height = p.radii[1] * (1.14 + s.mass * 0.53) + 0.17
-    const center: Vec = [p.center[0] * (1.04 + (1 - s.cohesion) * 0.22), p.center[1], z - i * 0.09]
-    return solid({
+  const selected = (gaps.length ? gaps : [fallbackPocket(c)]).slice(
+    0,
+    1 + Math.floor(s.complexity * 3 + rng() * 2),
+  )
+  const fields = selected.map((p, i) => {
+    const center: Vec = [
+      p.center[0] * (1.05 + (1 - s.cohesion) * 0.28),
+      p.center[1],
+      p.center[2] + (rng() - 0.5) * 0.8 - i * 0.12,
+    ]
+    const thickness = (0.31 + s.mass * 0.63 + (i === 0 ? 0.14 : 0)) * profile.thickness
+    if (!p.cells)
+      return solid({
+        center,
+        radii: [p.radii[0] * 1.3 + 0.1, p.radii[1] * 1.24 + 0.1, thickness],
+        direction: p.direction + c.bias,
+        exponent: profile.exponent,
+      })
+    const mask = maskDistance(c.map, `void:${p.cells[0]}`, p.cells, c.width, c.height)
+    return extrudeMask(mask, {
+      origin: p.center,
       center,
-      direction: p.direction + c.bias * 0.43,
-      radii: [width, height, 0.52 + s.mass * 0.69 + (i === 0 ? 0.22 : 0)],
-      exponent: 3.8,
+      scale: 1.04,
+      offset: 0.05 + s.mass * 0.1,
+      bevel: Math.min(thickness * 0.35, profile.bevel),
+      angle: c.bias * 0.31,
+      section(x, y, d) {
+        const relief = c.depthAt(x, y)
+        const angle = x * Math.cos(p.direction) + y * Math.sin(p.direction)
+        return [
+          (relief - 0.4) * (0.16 + s.memory * 0.36) +
+            Math.sin(angle * 2 + c.materialPhase) * profile.sag,
+          thickness * (0.7 + relief * 0.48) + Math.max(0, -d) * 0.16,
+        ]
+      },
     })
   })
   const shelter = selected[0]
-  const backbone = c.structural[0]
-  const [x, y] = shelter.center
-  const bearing = shelter.direction
-  const hollow = pocketCut(
-    { ...shelter, center: [x - 0.16 * Math.sin(bearing), y + 0.16 * Math.cos(bearing), 0] },
-    0.3 + s.complexity * 0.23,
-    0.09 + s.cohesion * 0.19,
-    0.77 + s.mass * 0.97,
-  )
-  const recess = solid({
-    center: [x + 0.42 * Math.cos(bearing), y + 0.42 * Math.sin(bearing), -0.79],
-    radii: [0.58, 0.37, 0.83],
-    direction: bearing,
-    exponent: 4.1,
-  })
-  const casting = accretion(masses, 0.11 + s.cohesion * 0.36)
+  const cuts = selected
+    .slice(0, 1 + Math.floor(s.complexity * 2))
+    .map((p, i) =>
+      pocketCut(
+        { ...p, center: [p.center[0] + p.radii[0] * 0.49, p.center[1] + p.radii[1] * 0.17, 0] },
+        0.29 + s.complexity * 0.18,
+        0.29 - i * 0.24,
+        0.47 + s.mass * 0.65,
+      ),
+    )
   return {
-    field: carving(folding(casting, 0.11 + s.complexity * 0.27, bearing), [hollow, recess]),
-    behavior: 'chalk',
-    paint: c.paint('chalk', [shelter.region, backbone.id], 0.38),
+    field: carving(
+      folding(
+        accretion(fields, profile.seam + s.cohesion * 0.24),
+        0.11 + profile.fold * 0.42,
+        shelter.direction,
+      ),
+      cuts,
+    ),
+    behavior: kind,
+    paint: c.paint(
+      kind,
+      selected.map((p) => p.region),
+      0.47,
+      cuts[0],
+    ),
     parts: [],
-    half: [4.4, 4.2, 2.65],
+    half: [4.0, 4.0, 2.65],
   }
 }

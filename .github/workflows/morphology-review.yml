@@ -2,7 +2,7 @@ name: Morphology review
 
 on:
   push:
-    branches: [development/morphology]
+    branches: [development/morphology, development/material-intelligence]
   workflow_dispatch:
 
 permissions:
@@ -22,6 +22,6 @@ jobs:
       - run: npm run build
       - uses: actions/upload-artifact@v4
         with:
-          name: object-morphology-preview
+          name: ${{ github.ref_name == 'development/material-intelligence' && 'object-material-intelligence-preview' || 'object-morphology-preview' }}
           path: dist/
           retention-days: 14

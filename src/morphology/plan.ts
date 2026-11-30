@@ -1,4 +1,5 @@
 import type { Vec } from '../engines/types'
+import { profiles } from './behavior'
 import { makeComposition, type Composition, type Pocket } from './composition'
 import { surfaceNets, type Paint } from './surface'
 import type { Behavior, Field, FormData, MorphSettings, PartData } from './types'
@@ -19,16 +20,48 @@ export function buildForm(
   plan: (c: Composition) => Plan,
 ): FormData {
   const started = performance.now()
-  const form = plan(makeComposition(map, settings, compact))
+  const context = makeComposition(map, settings, compact)
+  const form = plan(context)
   const resolution = compact
     ? 35 + Math.round(settings.complexity * 7)
     : 47 + Math.round(settings.complexity * 12)
-  const { part, volume } = surfaceNets(form.field, form.paint, resolution, form.behavior, form.half)
+  const { part, volume, boundsRetries, interior, clearance } = surfaceNets(
+    form.field,
+    form.paint,
+    resolution,
+    form.behavior,
+    form.half,
+  )
+  const shell = profiles[form.behavior].internal.shell
+  if (shell) {
+    const primary = context.structural[0]
+    const offset = Math.min(shell, clearance * 0.46)
+    const inner = (x: number, y: number, z: number) =>
+      Math.max(
+        form.field(x, y, z) + offset,
+        Math.abs(z - interior[2] + 0.18 * Math.sin((x - interior[0]) * 2)) -
+          (0.16 + settings.mass * 0.19),
+      )
+    const inclusion = surfaceNets(
+      inner,
+      context.paint('wax', [primary.id], 0, undefined, true),
+      compact ? 34 : 44,
+      'wax',
+      form.half,
+    ).part
+    if (inclusion.indices.length) form.parts.push(inclusion)
+  }
   if (!part.indices.length) throw new Error('The selected morphology has no visible surface.')
   return {
-    parts: [part, ...form.parts.filter((part) => part.positions.length > 0)],
+    parts: [
+      part,
+      ...form.parts.filter((part) =>
+        part.kind === 'points' ? part.positions.length > 0 : part.indices.length > 0,
+      ),
+    ],
     fieldResolution: resolution,
     volume,
+    boundsRetries,
     generationMs: performance.now() - started,
   }
 }
