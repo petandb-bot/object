@@ -1,5 +1,6 @@
 import type { Features } from '../analysis/features'
 import type { Region, RegionLink } from '../analysis/regions'
+import type { FormationSettings } from '../formation/types'
 import type { FormData, MorphSettings } from './types'
 
 export interface AnalysisPreview {
@@ -15,9 +16,11 @@ export interface AnalysisPreview {
   analysisMs: number
 }
 
+export type SculptureSettings = MorphSettings | FormationSettings
+
 export type Request =
   | { type: 'analysis'; revision: number; features: Features; compact: boolean }
-  | { type: 'form'; revision: number; id: number; settings: MorphSettings }
+  | { type: 'form'; revision: number; id: number; settings: SculptureSettings }
 
 export type Response =
   | { type: 'analysis'; revision: number; preview: AnalysisPreview }

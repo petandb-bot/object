@@ -14,6 +14,7 @@ import { assemble } from './morphology/assembly'
 import { MorphologyClient } from './morphology/client'
 import { drawAnalysis } from './morphology/preview'
 import { experimental, morphSettings } from './morphology/registry'
+import { formations, formationSettings, isFormation } from './formation/registry'
 import type { AnalysisPreview } from './morphology/protocol'
 import type { Behavior, FormData } from './morphology/types'
 
@@ -60,6 +61,7 @@ let source: Source | undefined
 let worker: Worker | undefined
 let ticket = 0
 let scheduled = 0
+let renderDelay: ReturnType<typeof setTimeout> | undefined
 let revision = 0
 let morphologyBusy = false
 let sculptureError: string | undefined
@@ -118,6 +120,17 @@ for (const button of textureButtons) {
 const inputs = new Map<Parameter, HTMLInputElement>()
 const outputs = new Map<Parameter, HTMLOutputElement>()
 const morphologyEngine = element<HTMLSelectElement>('morphology-engine')
+const formationEngine = element<HTMLSelectElement>('formation-engine')
+const age = element<HTMLInputElement>('age')
+const ageValue = element<HTMLOutputElement>('age-value')
+const settingsFor = (selection: Design) => formationSettings(selection) ?? morphSettings(selection)
+age.addEventListener('input', () => {
+  sliderStart ??= design
+  design = { ...design, age: age.valueAsNumber }
+  updateControls()
+  queueSculpture(false, 95)
+})
+age.addEventListener('change', commitSlider)
 const matter = element<HTMLSelectElement>('matter')
 matter.addEventListener('change', () =>
   changeDesign({...design,matter:matter.value==='auto'?undefined:matter.value as Behavior},true))
@@ -163,7 +176,9 @@ analysisDetails.addEventListener('toggle', () => {
   if(analysisDetails.open && analysis)drawAnalysis(element<HTMLCanvasElement>('analysis-map'),analysis)
 })
 function updateLighting(selection: Design) {
-  const preset = lightingFor(lightState, morphSettings(selection) ? selection.engine : undefined)
+  const formed = isFormation(selection.engine)
+  const engine = formed ? (selection.engine === 'excavation' ? 'remains' : 'aggregate') : selection.engine
+  const preset = lightingFor(lightState, settingsFor(selection) ? engine : undefined)
   reflection.disabled = direction.disabled = preset === 'raw'
   const labels = [
     `${lightState.exposure > 0 ? '+' : ''}${lightState.exposure.toFixed(1)} EV`,
@@ -185,6 +200,13 @@ for (const [key, engine] of Object.entries(experimental)) {
 }
 morphologyEngine.addEventListener('change', () => {
   if (morphologyEngine.value) changeDesign({...design,engine:morphologyEngine.value},true)
+  else updateControls()
+})
+for (const [key, formation] of Object.entries(formations)) {
+  formationEngine.add(new Option(formation.name, key))
+}
+formationEngine.addEventListener('change', () => {
+  if (formationEngine.value) changeDesign({ ...design, engine: formationEngine.value }, true)
   else updateControls()
 })
 const morphologyLabels: Record<Parameter, string> = {
@@ -258,7 +280,7 @@ function addHistory(snapshot: Design) {
 function changeDesign(next: Design, fit = false) {
   commitSlider()
   if (next.engine === design.engine && next.material === design.material && next.seed === design.seed &&
-    next.texture === design.texture && next.classic === design.classic && next.matter === design.matter && next.parameters === design.parameters) return
+    next.texture === design.texture && next.classic === design.classic && next.matter === design.matter && next.age === design.age && next.parameters === design.parameters) return
   if (prepared) addHistory(design)
   design = next
   updateControls()
@@ -268,7 +290,7 @@ function changeDesign(next: Design, fit = false) {
 function updateControls() {
   for (const [key, button] of engineButtons) button.setAttribute('aria-pressed', String(key === design.engine))
   for (const [name, button] of materialButtons) button.setAttribute('aria-pressed', String(name === design.material))
-  element('matter-controls').hidden = !morphSettings(design)
+  element('matter-controls').hidden = !settingsFor(design)
   matter.value = design.matter ?? 'auto'
   const textured = design.engine !== 'residue' && design.engine !== 'apparition'
   for (const button of textureButtons) {
@@ -283,6 +305,13 @@ function updateControls() {
   }
   const experiment = experimental[design.engine as keyof typeof experimental]
   morphologyEngine.value = experiment ? design.engine : ''
+  const formation = isFormation(design.engine) ? formations[design.engine] : undefined
+  formationEngine.value = formation ? design.engine : ''
+  element('age-control').hidden = !formation
+  age.value = String(design.age ?? 100)
+  age.style.setProperty('--value', age.value + '%')
+  ageValue.value = age.value + '%'
+  age.setAttribute('aria-valuetext', ageValue.value)
   const classicAvailable = design.engine==='cast' || design.engine==='effigy'
   classicForm.hidden = !classicAvailable
   for(const label of classicForm.labels ?? []) label.hidden = !classicAvailable
@@ -290,10 +319,10 @@ function updateControls() {
   for (const [key, input] of inputs) {
     const label = input.labels?.[0]
     if (!label) continue
-    label.textContent = experiment ? morphologyLabels[key] : labels[key]
-    label.title = experiment ? '' : hint[key]
+    label.textContent = experiment || formation ? morphologyLabels[key] : labels[key]
+    label.title = experiment || formation ? '' : hint[key]
   }
-  const engine = experiment ?? engines[design.engine as EngineName]
+  const engine = formation ?? experiment ?? engines[design.engine as EngineName]
   element('engine-display').textContent = engine.name
   element('engine-description').textContent = classicAvailable&&!design.classic
     ? (design.engine==='cast' ? 'Regional masses fuse into a thick cast.' : 'Masses, narrow joins and openings follow regional relations.')
@@ -302,17 +331,24 @@ function updateControls() {
   updateAvailability()
 }
 
-function queueSculpture(fit = false) {
+function queueSculpture(fit = false, delay = 0) {
   if (!studio || !prepared) return
   revision++
   needsFit ||= fit
-  morphologyBusy = Boolean(morphSettings(design))
+  morphology?.cancelPending()
+  morphologyBusy = Boolean(settingsFor(design))
   updateAvailability()
-  if (scheduled) return
-  scheduled = requestAnimationFrame(() => {
-    scheduled = 0
-    void renderSculpture(revision)
-  })
+  clearTimeout(renderDelay)
+  if (scheduled) cancelAnimationFrame(scheduled)
+  scheduled = 0
+  const render = () => {
+    scheduled = requestAnimationFrame(() => {
+      scheduled = 0
+      void renderSculpture(revision)
+    })
+  }
+  if (delay) renderDelay = setTimeout(render, delay)
+  else render()
 }
 
 async function renderSculpture(current: number) {
@@ -321,7 +357,7 @@ async function renderSculpture(current: number) {
   const selected = design
   if (!source || !view) return
   try {
-    const settings = morphSettings(selected)
+    const settings = settingsFor(selected)
     if (!settings) morphology?.cancelPending()
     const signature = settings && JSON.stringify(settings)
     const metrics = element('composition-data')
@@ -338,6 +374,10 @@ async function renderSculpture(current: number) {
       result = validateSculpture(assemble(form,selected,source.texture))
       metrics.hidden = false
       metrics.textContent = `${form.parts.length} parts · grid ${form.fieldResolution} · ${Math.round(form.generationMs)} ms${form.boundsRetries ? ` · ${form.boundsRetries} bounds expansions` : ''}`
+      if (form.formation) {
+        const { iteration, steps, advanced, occupied, capacity, simulationMs } = form.formation
+        metrics.textContent += ` · Step ${iteration}/${steps} · ${advanced} simulated · ${occupied}/${capacity} cells · ${Math.round(simulationMs)} ms formation`
+      }
     } else {
       result = sculpt(source.features,selected,source.texture,analysis)
       metrics.hidden = true
@@ -578,6 +618,7 @@ photo.addEventListener('click', async () => {
   if (!studio) return
   const name = design.engine
   const seed = design.seed
+  const time = isFormation(name) ? `-age-${design.age ?? 100}` : ''
   const edge = Number(element<HTMLSelectElement>('resolution').value)
   const transparent = element<HTMLSelectElement>('png-background').value === 'transparent'
   const id = ticket
@@ -593,7 +634,7 @@ photo.addEventListener('click', async () => {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `object-${name}-${seed.toString(36)}-${Date.now()}${transparent ? '-transparent' : ''}.png`
+    link.download = `object-${name}${time}-${seed.toString(36)}-${Date.now()}${transparent ? '-transparent' : ''}.png`
     document.body.append(link)
     link.click()
     link.remove()

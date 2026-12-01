@@ -14,6 +14,7 @@ export interface Design {
   texture?: TextureStyle
   classic?: boolean
   matter?: Behavior
+  age?: number
   parameters: Parameters
 }
 export interface Sculpture {
@@ -21,6 +22,7 @@ export interface Sculpture {
   count: number
   unit: 'particles' | 'faces'
   particles?: number
+  origin?: Vec
 }
 export interface Engine {
   name: string
