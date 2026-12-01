@@ -15,6 +15,8 @@ export interface MorphSettings {
 export interface PartData {
   kind: 'surface' | 'points'
   behavior: Behavior
+  closed?: boolean
+  embedded?: boolean
   positions: Float32Array
   indices: Uint32Array
   appearance: Float32Array

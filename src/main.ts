@@ -8,7 +8,8 @@ import { engines, sculpt, validateSculpture, type EngineName } from './engines/r
 import type { Design, Parameter } from './engines/types'
 import { materials, materialNames, type MaterialName } from './rendering/materials'
 import { photograph, type TextureStyle } from './rendering/photograph'
-import { Studio, type Background, type Lighting } from './rendering/studio'
+import { Studio, type Background } from './rendering/studio'
+import { defaultLighting, lightingFor, type LightingState } from './rendering/lighting'
 import { assemble } from './morphology/assembly'
 import { MorphologyClient } from './morphology/client'
 import { drawAnalysis } from './morphology/preview'
@@ -52,6 +53,7 @@ const sampleDepthURL = new URL('./samples/mesa-depth.png', document.baseURI).hre
 const compactDevice = matchMedia('(pointer:coarse)').matches || (navigator.hardwareConcurrency || 4) < 5
 const gridSize = compactDevice ? 154 : 212
 let design: Design = defaults
+let lightState: LightingState = { ...defaultLighting }
 let prepared: {features: Features; texture?: Texture} | undefined
 let renderedTexture: Texture | undefined
 let source: Source | undefined
@@ -124,17 +126,59 @@ const classicForm = element<HTMLSelectElement>('classic-form')
 const lighting = element<HTMLSelectElement>('lighting')
 const analysisDetails = element<HTMLDetailsElement>('analysis-details')
 classicForm.addEventListener('change', () => changeDesign({...design,classic:classicForm.value==='classic'},true))
-lighting.addEventListener('change', () => setLighting(design))
+const lightToggle = element<HTMLButtonElement>('light-toggle')
+const lightControls = element('light-controls')
+const exposure = element<HTMLInputElement>('light-exposure')
+const reflection = element<HTMLInputElement>('light-reflection')
+const direction = element<HTMLInputElement>('light-direction')
+const lightInputs = [
+  [exposure, element<HTMLOutputElement>('light-exposure-value')],
+  [reflection, element<HTMLOutputElement>('light-reflection-value')],
+  [direction, element<HTMLOutputElement>('light-direction-value')],
+] as const
+
+lightToggle.addEventListener('click', () => {
+  lightControls.hidden = !lightControls.hidden
+  lightToggle.setAttribute('aria-expanded', String(!lightControls.hidden))
+})
+function changeLight() {
+  lightState = {
+    preset: lighting.value as LightingState['preset'],
+    exposure: exposure.valueAsNumber,
+    reflection: reflection.valueAsNumber / 100,
+    azimuth: direction.valueAsNumber,
+  }
+  updateLighting(design)
+}
+lighting.addEventListener('change', changeLight)
+for (const [input] of lightInputs) input.addEventListener('input', changeLight)
+element('light-reset').addEventListener('click', () => {
+  lighting.value = defaultLighting.preset
+  exposure.value = String(defaultLighting.exposure)
+  reflection.value = String(defaultLighting.reflection * 100)
+  direction.value = String(defaultLighting.azimuth)
+  changeLight()
+})
 analysisDetails.addEventListener('toggle', () => {
   if(analysisDetails.open && analysis)drawAnalysis(element<HTMLCanvasElement>('analysis-map'),analysis)
 })
-function setLighting(selection: Design) {
-  const auto: Record<string, Lighting> = {
-    aggregate:'neutral', negative:'grazing', remains:'grazing', reverse:'backlit', cast:'soft', effigy:'soft',
+function updateLighting(selection: Design) {
+  const preset = lightingFor(lightState, morphSettings(selection) ? selection.engine : undefined)
+  reflection.disabled = direction.disabled = preset === 'raw'
+  const labels = [
+    `${lightState.exposure > 0 ? '+' : ''}${lightState.exposure.toFixed(1)} EV`,
+    `${reflection.value}%`,
+    `${direction.value}°`,
+  ]
+  for (const [index, [input, output]] of lightInputs.entries()) {
+    const fraction = (input.valueAsNumber - Number(input.min)) / (Number(input.max) - Number(input.min))
+    input.style.setProperty('--value', `${fraction * 100}%`)
+    input.setAttribute('aria-valuetext', labels[index])
+    output.value = labels[index]
   }
-  const current = lighting.value === 'auto' ? (morphSettings(selection) ? auto[selection.engine] : 'studio') : lighting.value as Lighting
-  studio?.setLighting(current)
+  studio?.setLighting(preset, lightState)
 }
+updateLighting(design)
 for (const [key, engine] of Object.entries(experimental)) {
   const option = new Option(engine.name,key)
   morphologyEngine.add(option)
@@ -299,7 +343,7 @@ async function renderSculpture(current: number) {
       metrics.hidden = true
     }
     const {sculpture,box} = result
-    setLighting(selected)
+    updateLighting(selected)
     view.show(sculpture, box, needsFit)
     needsFit = false
     if (renderedTexture !== source.texture) {

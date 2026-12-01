@@ -13,6 +13,7 @@ import type { Design, Sculpture } from '../engines/types'
 import { materials, pointMaterial, surfaceColor, surfaceMaterial } from '../rendering/materials'
 import { applyPhotograph } from '../rendering/photograph'
 import { shadeMatter } from '../rendering/matter'
+import { softenFieldNormals } from '../rendering/normals'
 import type { FormData } from './types'
 
 export function assemble(form: FormData, design: Design, photo?: Texture): Sculpture {
@@ -62,13 +63,15 @@ export function assemble(form: FormData, design: Design, photo?: Texture): Sculp
           geometry.dispose()
           throw new Error('The material mesh contains an invalid normal.')
         }
+        if (part.closed) softenFieldNormals(geometry)
         const material = surfaceMaterial(design.material)
         const mesh = new Mesh(geometry, material)
         if (photo && design.texture !== 'grain') {
           const { tint, colorMix } = materials[design.material]
-          applyPhotograph(mesh, photo, tint, colorMix)
+          applyPhotograph(mesh, photo, tint, colorMix, true)
         }
-        shadeMatter(material, part.behavior, design.material === 'Original')
+        shadeMatter(material, part, design.material === 'Original')
+        if (part.behavior === 'inclusion' && material.transparent) mesh.renderOrder = 2
         group.add(mesh)
         faces += part.indices.length / 3
       }

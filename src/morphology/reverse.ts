@@ -93,8 +93,16 @@ export function reverse(c: Composition): Plan {
     const pigment = (x: number, y: number, z: number) =>
       Math.max(enclosure(x, y, z) + 0.11, Math.abs(y - center[1] + (z - center[2]) * 0.53) - 0.14)
     parts.push(
-      surfaceNets(pigment, c.paint('wax', [main.id], 0, undefined, true), resolution, 'wax', bounds)
-        .part,
+      {
+        ...surfaceNets(
+          pigment,
+          c.paint('wax', [main.id], 0, undefined, true),
+          resolution,
+          'wax',
+          bounds,
+        ).part,
+        embedded: true,
+      },
       surfaceNets(enclosure, c.paint('inclusion', [main.id], 0.06), resolution, 'inclusion', bounds)
         .part,
     )

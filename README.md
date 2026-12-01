@@ -18,7 +18,7 @@ npm run preview
 
 Select **Aggregate**, **Negative**, **Remains**, or **Reverse** under **Morphology**. Regional Cast and Effigy share the same materials. Their Classic forms are still available in Studio settings.
 
-**Matter** shapes mass, folds, cavities, and supporting structures. **Finish** changes color and reflectance and reuses the current geometry. Auto chooses Matter from the engine and the source. Mutate advances the structural seed and its independently derived material seed. Undo restores the previous design. Studio settings offers lighting presets and a **Region analysis** overlay with adjacency, generation time, and field resolution.
+**Matter** shapes mass, folds, cavities, and supporting structures. **Finish** changes color and reflectance and reuses the current geometry. Auto chooses Matter from the engine and the source. Mutate advances the structural seed and its independently derived material seed. Undo restores the previous design. Studio settings offers a **Region analysis** overlay with adjacency, generation time, and field resolution.
 
 | Matter | Structure |
 | --- | --- |
@@ -31,9 +31,20 @@ Select **Aggregate**, **Negative**, **Remains**, or **Reverse** under **Morpholo
 
 The [Matter comparison](docs/material-review.webp) keeps the photo, engine, seed, and lighting fixed through six materials and three views. The [Morphology comparison](docs/morphology-phase2-review.webp) shows the effect of the four engines, three views, and a seeded mutation on different sources. The previous version is tagged [stable-morphology](https://github.com/petandb-bot/object/tree/stable-morphology).
 
+## Light and Surface
+
+Use **Light** to switch rigs while keeping the current sculpture and view. **Diffuse** softens highlights, **Archive** uses balanced neutral lights, **Single** emphasizes cavities, and **Underlight** lights thin surfaces from below. **Strip** loads a rectangular area light on demand. **Raw** displays the surface colors and transparency through an unlit shader output.
+
+Expand **Light settings** to set **Exposure** in EV, **Reflection**, and **Direction**. Reflection adjusts direct specular light, environment reflections, and clearcoat. Low settings recover diffuse color in metals. Direction rotates the key light around the sculpture. **Reset Light** restores Auto and the original exposure. PNG exports use the current rig.
+
+- [Lighting comparison](docs/lighting-review.webp)
+- [Reflection comparison](docs/reflection-review.webp)
+
+The Phase 2 baseline is tagged [stable-material-intelligence](https://github.com/petandb-bot/object/tree/stable-material-intelligence).
+
 ### Review build
 
-Download **object-material-intelligence-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
+Download **object-light-surface-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
 
 To regenerate the browser captures, start `npm run preview` after building. Install Playwright with `npm install --no-save --package-lock=false playwright` and `npx playwright install chromium`. The capture script takes the app URL, an output directory, and at least two local photos. It always includes the bundled sandstone sample.
 
@@ -42,7 +53,14 @@ node scripts/capture-material-review.mjs http://localhost:4173/ /tmp/object-revi
 python3 scripts/make-review-sheets.py /tmp/object-review .
 ```
 
-The sheet script requires Pillow 10.1 or newer. The three review photos are available from the [scikit-image sample directory](https://github.com/scikit-image/scikit-image/tree/v0.25.2/skimage/data).
+To reproduce the lighting review and the WebGL, export, and layout checks, use the bundled source with the same preview server.
+
+```sh
+node scripts/capture-lighting-review.mjs http://localhost:4173/ /tmp/object-light-review
+python3 scripts/make-lighting-sheets.py /tmp/object-light-review
+```
+
+The sheet scripts require Pillow 10.1 or newer. The three review photos are available from the [scikit-image sample directory](https://github.com/scikit-image/scikit-image/tree/v0.25.2/skimage/data).
 
 ## Engines
 
@@ -80,7 +98,7 @@ Push the source to the `main` branch of your GitHub repository. In **Settings â†
 
 ## Limits
 
-WebGL 2 is required. WebGPU availability, device memory, and browser image decoding determine the usable inputs and inference path. The first AI run needs network access. Larger PNGs can exceed device limits. Depth-derived gaps are artistic estimates. The compact grid can close narrow openings. Translucent Matter uses alpha compositing with attenuation estimated from the sampled thickness of the mesh. Nested transparent parts can show sorting artifacts. Refraction and multiple scattering remain future work. Camera capture requires HTTPS or localhost and browser permission. Video and 3D export are future work.
+WebGL 2 is required. WebGPU availability, device memory, and browser image decoding determine the usable inputs and inference path. The first AI run needs network access. Larger PNGs can exceed device limits. Depth-derived gaps are artistic estimates. The compact grid can close narrow openings. Translucent Matter uses alpha compositing, front-face shells, and attenuation estimated from interpolated mesh thickness. Intersections can still show sort artifacts. Strip uses Three.js rectangular area lighting without area-light shadows. Refraction and multiple scattering remain future work. Camera capture requires HTTPS or localhost and browser permission. Video and 3D export are future work.
 
 ## Credits
 
