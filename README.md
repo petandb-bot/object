@@ -2,6 +2,12 @@
 
 object is a browser studio that uses photographs as raw material for sculpture. A bundled sandstone scene opens with precomputed depth. Open or drop a photo, or use the camera on a secure origin. Pick an engine and a Finish, and use the Texture control to switch between the fine photograph and the sampled Grain finish. Shape the result with Depth, Integrity, Density, and Structure. Mutate makes a new seeded variation and Undo restores the previous design. Drag to orbit, scroll or pinch to zoom, and use Reset View to return to the front. Photo saves the current view as a PNG with a 2048 or 4096 px long edge. Set PNG background to Transparent in Studio settings for an alpha-channel export.
 
+## Development direction
+
+**Keep the interface simple and the generated objects unpredictable.**
+
+Development focuses on the generation algorithms and the aesthetic quality of the resulting sculptures. Use the existing controls for new formation principles wherever possible. Preserve Mutate, Undo, Age, Matter, Finish, Light, and still PNG export. Keep generation times close to the current baseline. See the [roadmap](ROADMAP.md) for priorities and scope.
+
 ## Run
 
 Requires Node.js 20.19+ or 22.12+.
@@ -125,7 +131,7 @@ Push the source to the `main` branch of your GitHub repository. In **Settings â†
 
 ## Limits
 
-WebGL 2 is required. WebGPU availability, device memory, and browser image decoding determine the usable inputs and inference path. The first AI run needs network access. Larger PNGs can exceed device limits. Depth-derived gaps are artistic estimates. The compact grid can close narrow openings. Formation uses 24 discrete iterations and keeps one checkpoint history per worker. It exports still states. Translucent Matter uses alpha compositing, front-face shells, and attenuation estimated from interpolated mesh thickness. Intersections can still show sort artifacts. Strip uses Three.js rectangular area lighting without area-light shadows. Refraction and multiple scattering remain future work. Camera capture requires HTTPS or localhost and browser permission. Video and 3D export are future work.
+WebGL 2 is required. WebGPU availability, device memory, and browser image decoding determine the usable inputs and inference path. The first AI run needs network access. Larger PNGs can exceed device limits. Depth-derived gaps are artistic estimates. The compact grid can close narrow openings. Formation uses 24 discrete iterations and keeps one checkpoint history per worker. It exports still states. Translucent Matter uses alpha compositing, front-face shells, and attenuation estimated from interpolated mesh thickness. Intersections can still show sort artifacts. Strip uses Three.js rectangular area lighting without area-light shadows. Camera capture requires HTTPS or localhost and browser permission.
 
 ## Credits
 
