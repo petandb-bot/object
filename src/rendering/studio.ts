@@ -51,6 +51,9 @@ export class Studio {
   private bounds?: Box3
   private backdrop?: CanvasTexture
   private frame = 0
+  private resizeFrame = 0
+  private viewportWidth = 0
+  private viewportHeight = 0
   private dirty = true
   private lost = false
   private exporting = false
@@ -105,14 +108,23 @@ export class Studio {
     canvas.addEventListener('webglcontextrestored', () => {
       this.lost = false
       this.updateContext()
-      this.resize()
+      this.resize(true)
       onContext(false)
     })
-    new ResizeObserver(this.resize).observe(container)
+    new ResizeObserver(() => {
+      if (this.resizeFrame) return
+      this.resizeFrame = requestAnimationFrame(() => {
+        this.resizeFrame = 0
+        this.resize()
+      })
+    }).observe(container)
     this.resize()
     this.frame = requestAnimationFrame(this.renderFrame)
     window.addEventListener('pagehide', (event) => {
-      if (!event.persisted) cancelAnimationFrame(this.frame)
+      if (!event.persisted) {
+        cancelAnimationFrame(this.frame)
+        cancelAnimationFrame(this.resizeFrame)
+      }
     })
   }
 
@@ -285,18 +297,17 @@ export class Studio {
     this.dirty = true
   }
 
-  private resize = () => {
+  private resize(force = false) {
     if (this.exporting || this.lost) return
     const { clientWidth: width, clientHeight: height } = this.container
     if (!width || !height) return
-    const ratio = width / height
-    const fit = Math.abs(Math.log(ratio / this.camera.aspect)) > 0.35
-    this.camera.aspect = ratio
+    if (!force && width === this.viewportWidth && height === this.viewportHeight) return
+    this.viewportWidth = width
+    this.viewportHeight = height
+    this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
-    this.renderer.setSize(width, height, false)
+    this.renderer.setDrawingBufferSize(width, height, this.pixelRatio)
     this.setPointScale(height * this.pixelRatio, this.pixelRatio)
-    if (fit && this.bounds)
-      this.fitView(this.camera.position.clone().sub(this.controls.target).normalize())
     this.dirty = true
   }
 
@@ -348,8 +359,7 @@ export class Studio {
     try {
       if (this.lighting?.preset === 'strip') await this.stripReady
       if (this.lost) throw new Error('The viewport is unavailable.')
-      this.renderer.setPixelRatio(1)
-      this.renderer.setSize(width, height, false)
+      this.renderer.setDrawingBufferSize(width, height, 1)
       if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height) {
         throw new Error('Choose a smaller PNG size on this device.')
       }
@@ -361,7 +371,7 @@ export class Studio {
       } finally {
         this.scene.background = background
       }
-      return new Promise<{ blob: Blob; width: number; height: number }>((resolve, reject) => {
+      return await new Promise<{ blob: Blob; width: number; height: number }>((resolve, reject) => {
         this.renderer.domElement.toBlob((blob) => {
           if (blob) resolve({ blob, width, height })
           else reject(new Error('PNG export failed. Try 2048 px.'))
@@ -369,8 +379,7 @@ export class Studio {
       })
     } finally {
       this.exporting = false
-      this.renderer.setPixelRatio(this.pixelRatio)
-      this.resize()
+      this.resize(true)
     }
   }
 }

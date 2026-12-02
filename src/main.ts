@@ -1,4 +1,5 @@
 import './style.css'
+import { initMobileLayout } from './mobile-layout'
 import type { Texture } from 'three'
 import { approximateDepth, extractFeatures, resampleDepth, type Features, type PixelData } from './analysis/features'
 import { decodeImage, fitSize, pixels } from './analysis/images'
@@ -25,6 +26,8 @@ const viewport = element('viewport')
 const sourceThumb = element<HTMLImageElement>('source-thumb')
 const photo = element<HTMLButtonElement>('photo')
 const undo = element<HTMLButtonElement>('undo')
+const mutate = element<HTMLButtonElement>('mutate')
+const compactUI = initMobileLayout()
 const retryButton = element<HTMLButtonElement>('retry')
 const progress = element<HTMLProgressElement>('process-progress')
 const defaults: Design = {
@@ -64,6 +67,7 @@ let scheduled = 0
 let renderDelay: ReturnType<typeof setTimeout> | undefined
 let revision = 0
 let morphologyBusy = false
+let mutationPending = false
 let sculptureError: string | undefined
 let analysis: AnalysisPreview | undefined
 let formCache: {signature: string; form: FormData} | undefined
@@ -93,8 +97,9 @@ function activity(message = '', percent?: number) {
 }
 
 function updateAvailability() {
-  photo.disabled = !studio || !prepared || exporting || cameraLost || morphologyBusy
-  element<HTMLButtonElement>('mutate').disabled = !studio || !prepared
+  photo.disabled = !studio || !prepared || exporting || cameraLost || morphologyBusy || mutationPending
+  mutate.disabled = !studio || !prepared || cameraLost || mutationPending || morphologyBusy
+  viewport.setAttribute('aria-busy', String(morphologyBusy || mutationPending))
   undo.disabled = !history.length
   element<HTMLButtonElement>('depth-open').disabled = !source || sourceBusy
 }
@@ -119,6 +124,7 @@ for (const button of textureButtons) {
 }
 const inputs = new Map<Parameter, HTMLInputElement>()
 const outputs = new Map<Parameter, HTMLOutputElement>()
+const mobileEngine = element<HTMLSelectElement>('mobile-engine')
 const morphologyEngine = element<HTMLSelectElement>('morphology-engine')
 const formationEngine = element<HTMLSelectElement>('formation-engine')
 const age = element<HTMLInputElement>('age')
@@ -150,10 +156,17 @@ const lightInputs = [
   [direction, element<HTMLOutputElement>('light-direction-value')],
 ] as const
 
-lightToggle.addEventListener('click', () => {
-  lightControls.hidden = !lightControls.hidden
+let lightExpanded = false
+function updateLightDisclosure() {
+  lightControls.hidden = !compactUI.matches && !lightExpanded
   lightToggle.setAttribute('aria-expanded', String(!lightControls.hidden))
+}
+lightToggle.addEventListener('click', () => {
+  lightExpanded = !lightExpanded
+  updateLightDisclosure()
 })
+compactUI.addEventListener('change', updateLightDisclosure)
+updateLightDisclosure()
 function changeLight() {
   lightState = {
     preset: lighting.value as LightingState['preset'],
@@ -194,21 +207,26 @@ function updateLighting(selection: Design) {
   studio?.setLighting(preset, lightState)
 }
 updateLighting(design)
+function selectEngine(engine: string) {
+  if (engine) changeDesign({ ...design, engine }, true)
+  else updateControls()
+}
+for (const [title, group] of [['Engine', engines], ['Morphology', experimental], ['Formation', formations]] as const) {
+  const options = document.createElement('optgroup')
+  options.label = title
+  for (const [key, engine] of Object.entries(group)) options.append(new Option(engine.name, key))
+  mobileEngine.append(options)
+}
+mobileEngine.addEventListener('change', () => selectEngine(mobileEngine.value))
 for (const [key, engine] of Object.entries(experimental)) {
   const option = new Option(engine.name,key)
   morphologyEngine.add(option)
 }
-morphologyEngine.addEventListener('change', () => {
-  if (morphologyEngine.value) changeDesign({...design,engine:morphologyEngine.value},true)
-  else updateControls()
-})
+morphologyEngine.addEventListener('change', () => selectEngine(morphologyEngine.value))
 for (const [key, formation] of Object.entries(formations)) {
   formationEngine.add(new Option(formation.name, key))
 }
-formationEngine.addEventListener('change', () => {
-  if (formationEngine.value) changeDesign({ ...design, engine: formationEngine.value }, true)
-  else updateControls()
-})
+formationEngine.addEventListener('change', () => selectEngine(formationEngine.value))
 const morphologyLabels: Record<Parameter, string> = {
   depth:'Mass', integrity:'Memory', density:'Cohesion', structure:'Complexity',
 }
@@ -231,7 +249,7 @@ for (const [key, engine] of Object.entries(engines)) {
   button.type = 'button'
   button.innerHTML = `<i class="icon icon-${key}" aria-hidden="true"></i><span>${engine.name}</span>`
   button.title = engine.description
-  button.addEventListener('click', () => changeDesign({...design, engine: key}, true))
+  button.addEventListener('click', () => selectEngine(key))
   engineButtons.set(key, button)
   element('engines').append(button)
 }
@@ -288,6 +306,7 @@ function changeDesign(next: Design, fit = false) {
 }
 
 function updateControls() {
+  mobileEngine.value = design.engine
   for (const [key, button] of engineButtons) button.setAttribute('aria-pressed', String(key === design.engine))
   for (const [name, button] of materialButtons) button.setAttribute('aria-pressed', String(name === design.material))
   element('matter-controls').hidden = !settingsFor(design)
@@ -402,6 +421,7 @@ async function renderSculpture(current: number) {
   } finally {
     if (current === revision) {
       morphologyBusy = false
+      mutationPending = false
       updateAvailability()
     }
   }
@@ -592,8 +612,13 @@ depthFile.addEventListener('change', async () => {
 })
 retryButton.addEventListener('click', () => requestDepth(++ticket))
 element('reset').addEventListener('click', () => studio?.reset())
-element('mutate').addEventListener('click', () => {
-  changeDesign({...design, seed: Math.floor(random(design.seed)() * 4294967296)})
+mutate.addEventListener('click', () => {
+  if (mutate.disabled) return
+  const seed = Math.floor(random(design.seed)() * 4294967296)
+  if (seed === design.seed) return
+  mutationPending = true
+  element('scene-data').textContent = 'Composing…'
+  changeDesign({ ...design, seed })
 })
 undo.addEventListener('click', () => {
   commitSlider()
