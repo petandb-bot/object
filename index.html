@@ -81,6 +81,10 @@
           <select id="morphology-engine" class="morphology-select">
             <option value="">Choose a morphology engine</option>
           </select>
+          <label class="engine-group-label" for="formation-engine">Formation</label>
+          <select id="formation-engine" class="morphology-select">
+            <option value="">Select a formation</option>
+          </select>
           <p class="engine-description" id="engine-description"></p>
         </section>
         <section class="panel-section material-section">
@@ -109,6 +113,9 @@
         <section class="panel-section parameters">
           <h2>Parameters</h2>
           <div id="parameters"></div>
+          <div class="parameter" id="age-control" hidden>
+            <label for="age">Age</label><input type="range" id="age" min="0" max="100" value="100"><output for="age" id="age-value" aria-hidden="true">100%</output>
+          </div>
         </section>
         <details class="settings">
           <summary><i class="icon icon-sliders" aria-hidden="true"></i>Studio settings<i class="icon icon-chevron" aria-hidden="true"></i></summary>

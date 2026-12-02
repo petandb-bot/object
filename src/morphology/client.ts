@@ -1,6 +1,6 @@
 import type { Features } from '../analysis/features'
-import type { AnalysisPreview, Request, Response } from './protocol'
-import type { FormData, MorphSettings } from './types'
+import type { AnalysisPreview, Request, Response, SculptureSettings } from './protocol'
+import type { FormData } from './types'
 
 interface Job {
   request: Extract<Request, { type: 'form' }>
@@ -10,6 +10,7 @@ interface Job {
 
 export class MorphologyClient {
   private worker?: Worker
+  private input?: { features: Features; compact: boolean }
   private revision = 0
   private nextId = 0
   private waiting?: Job
@@ -45,9 +46,7 @@ export class MorphologyClient {
 
   private fail(worker: Worker) {
     if (this.worker !== worker) return
-    const error = new Error(
-      'The morphology worker stopped. Reload the source or retry depth to restart it.',
-    )
+    const error = new Error('The morphology worker stopped. Try the last edit again.')
     worker.terminate()
     this.worker = undefined
     this.active?.reject(error)
@@ -57,6 +56,7 @@ export class MorphologyClient {
   }
 
   analyze(features: Features, compact: boolean) {
+    this.input = { features, compact }
     this.waiting?.resolve(undefined)
     this.waiting = undefined
     this.update(undefined)
@@ -74,7 +74,14 @@ export class MorphologyClient {
     this.waiting = undefined
   }
 
-  generate(settings: MorphSettings) {
+  generate(settings: SculptureSettings) {
+    if (!this.worker && this.input) {
+      try {
+        this.analyze(this.input.features, this.input.compact)
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    }
     if (!this.worker) return Promise.reject(new Error('The morphology worker is unavailable.'))
     this.cancelPending()
     return new Promise<FormData | undefined>((resolve, reject) => {

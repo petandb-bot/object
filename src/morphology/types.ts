@@ -28,6 +28,14 @@ export interface FormData {
   generationMs: number
   volume: number
   boundsRetries?: number
+  formation?: {
+    iteration: number
+    steps: number
+    advanced: number
+    occupied: number
+    capacity: number
+    simulationMs: number
+  }
 }
 export type Field = (x: number, y: number, z: number) => number
 export interface Body {

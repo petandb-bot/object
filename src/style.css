@@ -171,3 +171,7 @@ dialog video{width:100%;max-height:60svh;background:#151613;border-radius:5px}
   .light-toggle{min-width:44px}
   .light-controls .parameter{min-height:38px}
 }
+
+#age-control{margin-top:3px}
+#age-control output{white-space:nowrap}
+@media(pointer:coarse){#age-control{min-height:38px}}

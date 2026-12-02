@@ -1,4 +1,5 @@
 import { decompose, type RegionMap } from '../analysis/regions'
+import { FormationCache } from '../formation/cache'
 import { aggregate } from '../morphology/aggregate'
 import { negative } from '../morphology/negative'
 import { remains } from '../morphology/remains'
@@ -11,6 +12,7 @@ const plans = { aggregate, negative, remains, reverse, cast: castForm, effigy: e
 let map: RegionMap | undefined
 let revision = -1
 let compact = false
+const formation = new FormationCache()
 
 function send(message: Response, transfer: Transferable[] = []) {
   self.postMessage(message, { transfer })
@@ -20,6 +22,7 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
   try {
     if (data.type === 'analysis') {
       map = undefined
+      formation.clear()
       revision = data.revision
       compact = data.compact
       const start = performance.now()
@@ -51,10 +54,12 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
       })
       return
     }
-    const plan = plans[data.settings.engine as keyof typeof plans]
-    if (!map || data.revision !== revision || !plan)
-      throw new Error('Morphology analysis is unavailable.')
-    const form = buildForm(map, data.settings, compact, plan)
+    if (!map || data.revision !== revision) throw new Error('Morphology analysis is unavailable.')
+    const settings = data.settings
+    const form =
+      'formationSeed' in settings
+        ? formation.build(map, settings, compact)
+        : buildForm(map, settings, compact, plans[settings.engine])
     const transfer = form.parts.flatMap((part) => [
       part.positions.buffer,
       part.indices.buffer,

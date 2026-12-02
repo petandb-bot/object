@@ -234,7 +234,7 @@ export class Studio {
       disposeMesh(this.sculpture)
     }
     this.sculpture = sculpture.mesh
-    const center = box.getCenter(new Vector3())
+    const center = sculpture.origin ? new Vector3(...sculpture.origin) : box.getCenter(new Vector3())
     this.sculpture.position.copy(center).negate()
     this.bounds = box.clone().translate(center.negate())
     this.scene.add(this.sculpture)

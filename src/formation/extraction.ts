@@ -1,0 +1,222 @@
+import { clamp } from '../analysis/features'
+import { mix, variation } from '../analysis/random'
+import { regionCell } from '../analysis/regions'
+import type { Vec } from '../engines/types'
+import { profiles } from '../morphology/behavior'
+import { delamination, growth } from '../morphology/composition'
+import { PartBuilder, surfaceNets, type Paint } from '../morphology/surface'
+import type { Behavior, PartData } from '../morphology/types'
+import { maxIterations, type FormationFields } from './fields'
+import type { FormationSettings, FormationState } from './types'
+
+function densityField(f: FormationFields, state: FormationState, mineral = false) {
+  const mask = mineral ? state.mineral : state.owner
+  const filter = new Float32Array(f.size)
+  for (let i = 0; i < f.size; i++) {
+    if (!mask[i]) continue
+    const density = 0.7 + state.density[i] / 820
+    filter[i] += density * 0.65
+    for (const offset of f.offsets) filter[i + offset] += density * 0.058
+  }
+  return (x: number, y: number, z: number) => {
+    const a = x / f.step + f.center[0]
+    const b = y / f.step + f.center[1]
+    const c = z / f.step + f.center[2]
+    const i = Math.floor(a),
+      j = Math.floor(b),
+      k = Math.floor(c)
+    if (i < 0 || j < 0 || k < 0 || i >= f.nx - 1 || j >= f.ny - 1 || k >= f.nz - 1) return 0.42
+    const start = i + j * f.nx + k * f.layer
+    const u = a - i,
+      v = b - j,
+      w = c - k
+    const slice = (at: number) =>
+      mix(mix(filter[at], filter[at + 1], u), mix(filter[at + f.nx], filter[at + f.nx + 1], u), v)
+    return (mineral ? 0.43 : 0.355) - mix(slice(start), slice(start + f.layer), w)
+  }
+}
+
+function provenance(f: FormationFields, state: FormationState, x: number, y: number, z: number) {
+  const i = f.address(x, y, z)
+  let nearest = i
+  let score = Infinity
+  const [a, b, c] = f.point(i)
+  for (const k of [-1, 0, 1])
+    for (const j of [-1, 0, 1])
+      for (const l of [-1, 0, 1]) {
+        const index = i + k * f.layer + j * f.nx + l
+        if (!state.owner[index]) continue
+        const distance =
+          (a + l * f.step - x) ** 2 + (b + j * f.step - y) ** 2 + (c + k * f.step - z) ** 2
+        if (distance < score) {
+          score = distance
+          nearest = index
+        }
+      }
+  return nearest
+}
+
+function paint(
+  f: FormationFields,
+  state: FormationState,
+  s: FormationSettings,
+  role: Behavior,
+  buried = false,
+): Paint {
+  const tint = profiles[role].optical.tint
+  const material = profiles[role].memory
+  return (x, y, z) => {
+    const i = provenance(f, state, x, y, z)
+    const seed = f.seeds[(state.owner[i] || 1) - 1]
+    const age = state.birth[i] / maxIterations
+    const wear = clamp(state.erosion[i] * 0.11)
+    const contact = clamp(state.contact[i] * 0.12)
+    const u = clamp(seed.uv[0] + ((x - seed.point[0]) / f.width) * 0.79)
+    const v = clamp(seed.uv[1] - ((y - seed.point[1]) / f.height) * 0.79)
+    const sample = regionCell(f.map, u, v)
+    const inside = f.map.labels[sample] === seed.region
+    const source = inside ? sample : regionCell(f.map, ...seed.uv)
+    const facing = clamp(0.64 + (z - seed.point[2]) * 0.83)
+    const inherited = s.memory * seed.memory * (inside ? 1 : 0.18)
+    const exposure = buried
+      ? 0
+      : inherited * facing * clamp(0.75 - age * 0.7 + wear * 0.92) * material.trace
+    const young = clamp((state.iteration - state.birth[i]) * 0.065)
+    const band = state.birth[i] >= 15 ? 0.85 : state.birth[i] >= 7 ? 0.95 : 1.04
+    const solid = (0.69 + young * 0.13 + (state.density[i] || 150) / 1500) * band
+    const pigment = clamp(s.memory * material.pigment * (0.39 + wear * 0.62 + Number(buried) * 0.7))
+    const channel = (k: number) => mix(tint[k] * solid, f.map.color[source * 3 + k], pigment)
+    return [
+      channel(0),
+      channel(1),
+      channel(2),
+      u,
+      1 - v,
+      exposure,
+      wear,
+      clamp(0.22 + young * 0.46 + contact * 0.22),
+      clamp(0.33 + (state.density[i] || 150) / 450),
+    ]
+  }
+}
+
+function exposedBanks(f: FormationFields, state: FormationState) {
+  // A rib can span an opening only where excavation has left two banks.
+  let bank: [number, number] | undefined
+  let length = 2
+  for (let i = 0; i < f.size; i++) {
+    if (!state.owner[i] || state.erosion[i] < 2) continue
+    for (const stride of [1, f.nx]) {
+      const axis = stride === 1 ? i % f.nx : Math.floor(i / f.nx) % f.ny
+      const width = stride === 1 ? f.nx : f.ny
+      for (let n = 1; n < 7 && axis + n < width - 1; n++) {
+        const next = i + n * stride
+        if (!state.owner[next]) continue
+        if (n > length && state.erosion[next] > 1) {
+          bank = [i, next]
+          length = n
+        }
+        break
+      }
+    }
+  }
+  return bank
+}
+
+function seams(f: FormationFields, state: FormationState) {
+  const bonds = new Map<number, { points: [number, number]; score: number }>()
+  for (let i = 0; i < f.size; i++) {
+    const owner = state.owner[i]
+    if (!owner || !state.contact[i]) continue
+    for (const shift of [1, f.nx, f.layer]) {
+      const next = i + shift
+      const other = state.owner[next]
+      if (!other || other === owner || f.links[owner - 1][other - 1] < 0.34) continue
+      const open = Number(!state.owner[i + f.layer]) + Number(!state.owner[next + f.layer])
+      if (!open) continue
+      const key = Math.min(owner, other) * 8 + Math.max(owner, other)
+      const score = open * 5 + state.contact[i]
+      if (score > (bonds.get(key)?.score ?? 0)) bonds.set(key, { points: [i, next], score })
+    }
+  }
+  return [...bonds.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 2)
+    .map(
+      ({ points }) =>
+        points.map((i) => {
+          const point = f.point(i)
+          const seed = f.seeds[state.owner[i] - 1]
+          const inward = point.map((v, axis) => mix(v, seed.point[axis], 0.39)) as Vec
+          return state.owner[f.address(...inward)] === state.owner[i] ? inward : point
+        }) as [Vec, Vec],
+    )
+}
+
+function sediment(f: FormationFields, state: FormationState, settings: FormationSettings) {
+  const builder = new PartBuilder()
+  const shade = paint(f, state, settings, 'chalk', true)
+  let count = 0
+  for (let i = 0; i < f.size && count < 22; i++) {
+    if (state.owner[i] || state.erosion[i] < 4 || !state.owner[i + f.nx]) continue
+    if (variation(settings.formationSeed, i, 157) < 0.94) continue
+    const [x, y, z] = f.point(i)
+    // Small fragments settle below a newly exposed wall.
+    const floor = y - f.step * 0.18
+    builder.point(x, floor, z, shade(x, floor, z))
+    count++
+  }
+  return count ? builder.finish('chalk', 'points') : undefined
+}
+
+export function extract(f: FormationFields, state: FormationState, settings: FormationSettings) {
+  const parts: PartData[] = []
+  const hasCore = state.mineral.some(Boolean)
+  const kind = settings.engine === 'differentiation' && hasCore ? 'inclusion' : f.matter
+  const main = surfaceNets(
+    densityField(f, state),
+    paint(f, state, settings, kind),
+    f.resolution,
+    kind,
+    f.bounds,
+  )
+  if (!main.part.indices.length) throw new Error('The formation has no visible surface.')
+  parts.push(main.part)
+  if (hasCore) {
+    const core = surfaceNets(
+      densityField(f, state, true),
+      paint(f, state, settings, 'wax', true),
+      f.resolution,
+      'wax',
+      f.bounds,
+    ).part
+    if (core.indices.length) parts.push({ ...core, embedded: true })
+  }
+  const membrane = f.matter === 'skin'
+  if (state.iteration >= 9 && (settings.engine === 'negotiation' || membrane || f.matter === 'fiber')) {
+    for (const [from, to] of seams(f, state)) {
+      if (membrane)
+        parts.push(delamination(from, to, 0.48, 0.59, paint(f, state, settings, 'skin'), 0.8))
+      else parts.push(growth(from, to, 0.26, 0.053, 3, paint(f, state, settings, 'fiber', true)))
+    }
+  }
+  if (settings.engine === 'excavation' && state.iteration >= 14) {
+    const bank = exposedBanks(f, state)
+    if (bank)
+      parts.push(
+        growth(
+          f.point(bank[0]),
+          f.point(bank[1]),
+          -0.12,
+          0.053,
+          2,
+          paint(f, state, settings, 'fiber', true),
+        ),
+      )
+  }
+  if (settings.engine === 'excavation' && state.iteration >= 16 && settings.complexity > 0.5) {
+    const fragments = sediment(f, state, settings)
+    if (fragments) parts.push(fragments)
+  }
+  return { parts, volume: state.occupied * f.step ** 3, boundsRetries: main.boundsRetries }
+}

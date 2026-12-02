@@ -80,5 +80,5 @@ export function assemble(form: FormData, design: Design, photo?: Texture): Sculp
     disposeMesh(group)
     throw error
   }
-  return { mesh: group, count: faces, unit: 'faces', particles }
+  return { mesh: group, count: faces, unit: 'faces', particles, origin: form.formation && [0, 0, 0] }
 }
