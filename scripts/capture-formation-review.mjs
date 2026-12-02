@@ -339,7 +339,7 @@ try {
       await phone.goto(url)
       const height = await phone.locator('#viewport').evaluate((el) => el.clientHeight)
       for (const engine of engines) {
-        await phone.getByLabel('Formation', { exact: true }).selectOption(engine)
+        await phone.getByRole('combobox', { name: 'Engine', exact: true }).selectOption(engine)
         await ready(phone)
         const result = await phone.locator('#composition-data').textContent()
         assert.match(result, /grid 39/)

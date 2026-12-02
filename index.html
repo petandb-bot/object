@@ -17,9 +17,9 @@
     </div>
     <div class="top-actions">
       <input type="file" id="file" accept="image/*" hidden>
-      <button id="open" class="button"><i class="icon icon-open" aria-hidden="true"></i><span>Open</span></button>
-      <button id="camera" class="button"><i class="icon icon-camera" aria-hidden="true"></i><span>Camera</span></button>
-      <button id="photo" class="button photo"><i class="icon icon-download" aria-hidden="true"></i><span>Photo</span></button>
+      <button id="open" aria-label="Open" title="Open" class="button"><i class="icon icon-open" aria-hidden="true"></i><span>Open</span></button>
+      <button id="camera" aria-label="Camera" title="Camera" class="button"><i class="icon icon-camera" aria-hidden="true"></i><span>Camera</span></button>
+      <button id="photo" aria-label="Photo" title="Photo" class="button photo"><i class="icon icon-download" aria-hidden="true"></i><span>Photo</span></button>
     </div>
   </header>
   <main class="workspace">
@@ -34,13 +34,23 @@
       <div class="process" id="process" hidden><span class="spinner"></span><span id="process-text"></span><progress id="process-progress" max="100" hidden></progress></div>
       <div class="viewport-footer">
         <span class="orbit-hint"><i class="icon icon-orbit" aria-hidden="true"></i><span class="desktop-hint">Drag to orbit · Scroll to zoom</span><span class="touch-hint">Drag to orbit · Pinch to zoom</span></span>
-        <button id="reset" class="button reset"><i class="icon icon-reset" aria-hidden="true"></i>Reset View</button>
+        <button id="reset" class="button reset" aria-label="Reset View" title="Reset View"><i class="icon icon-reset" aria-hidden="true"></i><span>Reset View</span></button>
       </div>
       <div id="drop-overlay" class="drop-overlay" hidden>Drop an image to sculpt</div>
     </section>
     <aside class="panel" aria-label="Sculpture controls">
-      <div class="panel-controls">
-        <section class="panel-section source-section">
+      <div class="mobile-only mobile-engine">
+        <label for="mobile-engine">Engine</label>
+        <select id="mobile-engine" class="morphology-select"></select>
+      </div>
+      <div class="mobile-only" id="mobile-actions"></div>
+      <div class="mobile-only control-tabs" id="control-tabs" role="tablist" aria-label="Sculpture adjustments">
+        <button id="tab-form" type="button" role="tab" aria-controls="form-controls" aria-selected="true">Form</button>
+        <button id="tab-surface" type="button" role="tab" aria-controls="surface-controls" aria-selected="false" tabindex="-1">Surface</button>
+        <button id="tab-light" type="button" role="tab" aria-controls="lighting-panel" aria-selected="false" tabindex="-1">Light</button>
+      </div>
+      <div class="panel-controls" id="panel-controls">
+        <section class="panel-section source-section" id="source-section">
           <h2>Source</h2>
           <button id="source-card" class="source-card" type="button" aria-label="Open a different source image">
             <img id="source-thumb" src="./samples/mesa.webp" alt="">
@@ -48,7 +58,7 @@
             <i class="icon icon-plus" aria-hidden="true"></i>
           </button>
         </section>
-        <section class="panel-section light-section" aria-label="Lighting">
+        <section class="panel-section light-section tab-panel" id="lighting-panel" aria-label="Lighting">
           <div class="light-bar">
             <label for="lighting">Light</label>
             <select id="lighting" class="light-select">
@@ -74,7 +84,7 @@
             <button class="button light-reset" type="button" id="light-reset">Reset Light</button>
           </div>
         </section>
-        <section class="panel-section">
+        <section class="panel-section desktop-engines">
           <h2 id="engine-label">Engine</h2>
           <div id="engines" class="engines" role="group" aria-labelledby="engine-label"></div>
           <label class="engine-group-label" for="morphology-engine">Morphology</label>
@@ -87,7 +97,7 @@
           </select>
           <p class="engine-description" id="engine-description"></p>
         </section>
-        <section class="panel-section material-section">
+        <section class="panel-section material-section tab-panel" id="surface-controls">
           <div class="section-title"><h2 id="material-label">Finish</h2><span id="material-name">Original</span></div>
           <div id="materials" class="materials" role="group" aria-labelledby="material-label"></div>
           <div class="texture-row" id="matter-controls" hidden>
@@ -110,16 +120,18 @@
             </div>
           </div>
         </section>
-        <section class="panel-section parameters">
+        <section class="panel-section parameters tab-panel" id="form-controls">
           <h2>Parameters</h2>
           <div id="parameters"></div>
           <div class="parameter" id="age-control" hidden>
             <label for="age">Age</label><input type="range" id="age" min="0" max="100" value="100"><output for="age" id="age-value" aria-hidden="true">100%</output>
           </div>
+          <div class="mobile-only classic-slot" id="mobile-classic"></div>
         </section>
         <details class="settings">
-          <summary><i class="icon icon-sliders" aria-hidden="true"></i>Studio settings<i class="icon icon-chevron" aria-hidden="true"></i></summary>
-          <div class="settings-grid">
+          <summary><i class="icon icon-sliders" aria-hidden="true"></i><span class="desktop-copy">Studio settings</span><span class="mobile-only">Settings</span><i class="icon icon-chevron" aria-hidden="true"></i></summary>
+          <div class="mobile-only" id="mobile-source"></div>
+          <div class="settings-grid" id="settings-grid">
             <label for="background">Background</label>
             <select id="background"><option value="charcoal" selected>Charcoal</option><option value="black">Black</option><option value="white">White</option><option value="gray">Neutral gray</option></select>
             <label for="png-background">PNG background</label>
@@ -142,7 +154,7 @@
           </div>
         </details>
       </div>
-      <div class="mutation">
+      <div class="mutation" id="primary-actions">
         <button class="button mutate" id="mutate"><i class="icon icon-mutate" aria-hidden="true"></i>Mutate</button>
         <button class="button undo" id="undo" disabled><i class="icon icon-reset" aria-hidden="true"></i>Undo</button>
       </div>
@@ -150,7 +162,7 @@
   </main>
   <footer class="statusbar">
     <span class="status-left"><span id="status-dot"></span><span id="status" role="status" aria-live="polite">Loading sample…</span></span>
-    <span id="scene-data"></span>
+    <span id="scene-data" aria-live="polite"></span>
   </footer>
   <dialog id="camera-dialog">
     <form method="dialog"><header><h2>Camera</h2><button class="button close-camera" aria-label="Close camera"><i class="icon icon-close" aria-hidden="true"></i></button></header></form>

@@ -20,6 +20,12 @@ npm run build
 npm run preview
 ```
 
+## Mobile studio
+
+The mobile studio keeps the sculpture, grouped **Engine** selector, **Mutate**, and **Undo** visible while the controls scroll beneath them. **Form** holds shape controls and Formation Age, **Surface** holds Matter, Finish, and Texture, and **Light** holds the lighting controls. Open **Settings** for the source thumbnail, background, PNG options, and depth tools. A short or landscape viewport can scroll as a page.
+
+[Mobile controls](docs/mobile-review.webp) · [Width comparison](docs/mobile-width-review.webp)
+
 ## Material Intelligence
 
 Select **Aggregate**, **Negative**, **Remains**, or **Reverse** under **Morphology**. Regional Cast and Effigy share the same materials. Their Classic forms are still available in Studio settings.
@@ -69,7 +75,7 @@ The Phase 2.1 baseline is tagged [stable-light-surface](https://github.com/petan
 
 ### Review build
 
-Download **object-formation-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
+Download **object-mobile-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
 
 To regenerate the browser captures, start `npm run preview` after building. Install Playwright with `npm install --no-save --package-lock=false playwright` and `npx playwright install chromium`. The capture script takes the app URL, an output directory, and at least two local photos. It always includes the bundled sandstone sample.
 
@@ -90,6 +96,12 @@ To reproduce the Formation review, use the sandstone sample and the five photos 
 ```sh
 node scripts/capture-formation-review.mjs http://localhost:4173/ /tmp/object-formation astronaut.png brick.png grass.png coffee.png rocket.jpg
 python3 scripts/make-formation-sheets.py /tmp/object-formation .
+```
+
+To check the mobile layout and regenerate the phone screenshots, run the mobile review against the preview server. Add a local photo to include the file-picker, virtual camera, and AI depth checks. Set `OBJECT_MOBILE_BROWSER=webkit` to use Playwright WebKit after installing it with `npx playwright install webkit`.
+
+```sh
+node scripts/capture-mobile-review.mjs http://localhost:4173/ /tmp/object-mobile
 ```
 
 The sheet scripts require Pillow 10.1 or newer. The review photos are available from the [scikit-image sample directory](https://github.com/scikit-image/scikit-image/tree/v0.25.2/skimage/data).
