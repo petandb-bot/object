@@ -50,10 +50,23 @@ export function aggregate(c: Composition): Plan {
       members.slice(a + 1).flatMap((right, index) => {
         const b = a + index + 1
         const relation = c.spatial.between(left.id, right.id)
-        if (!relation) return []
+        if (axial ? a !== 0 : !relation) return []
         const distance = Math.hypot(...anchors[b].map((coordinate, i) => coordinate - anchors[a][i]))
-        const reach = distance > 0.45 && distance < 3.2 ? (axial ? 0.32 : 0.19) : 0
-        const score = relation.cohesion + reach + (a === 0 ? 0.14 : 0) - relation.interval * 0.16
+        const reach = distance > 0.45 && distance < 3.2 ? 0.19 : 0
+        let gap = 0
+        if (axial) {
+          const center = span(anchors[a], anchors[b], 0, 0)
+          const clearance = Math.min(...masses.map((field) => field(...center)))
+          // A fiber bundle can cross open space between regions that never touched in the photograph.
+          const lateral = Math.hypot(anchors[b][0] - anchors[a][0], anchors[b][1] - anchors[a][1])
+          gap = Math.min(0.72, Math.max(0, clearance) * 2.7) + lateral * 0.84
+        }
+        const score =
+          (relation?.cohesion ?? 0) +
+          reach +
+          gap +
+          (a === 0 ? 0.14 : 0) -
+          (relation?.interval ?? 0) * 0.16
         return [{ a, b, relation, score }]
       }),
     )
@@ -65,14 +78,14 @@ export function aggregate(c: Composition): Plan {
     const tension = profile.morphology.tension
     const mechanics = spatialMatter[kind]
     if (kind === 'fiber') {
-      parts.push(...c.branching(members[join.a], left, right, 0.51))
+      parts.push(...c.branching(members[join.a], left, right, 0.29))
     } else if (kind === 'skin' || (s.complexity > 0.29 && (separated || s.complexity > 0.5))) {
       const support: Behavior = kind === 'skin' ? 'alloy' : 'skin'
       parts.push(
         delamination(
           left,
           right,
-          (1 - tension) * 0.49 + join.relation.interval * 0.32 + c.bias * 0.36,
+          (1 - tension) * 0.49 + (join.relation?.interval ?? 0) * 0.32 + c.bias * 0.36,
           0.45 + s.cohesion * 0.8,
           c.paint('skin', [members[join.a].id, members[join.b].id], 0.72),
           tension,

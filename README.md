@@ -22,7 +22,7 @@ npm run preview
 
 ## Mobile studio
 
-The mobile studio keeps the sculpture, grouped **Engine** selector, **Mutate**, and **Undo** visible while the controls scroll beneath them. **Form** holds shape controls and Formation Age, **Surface** holds Matter, Finish, and Texture, and **Light** holds the lighting controls. Open **Settings** for the source thumbnail, background, PNG options, and depth tools. A short or landscape viewport can scroll as a page.
+The mobile studio keeps the sculpture, grouped **Engine** selector, **Mutate**, and **Undo** visible while the controls scroll beneath them. **Form** holds shape controls and Formation Age, **Surface** holds Matter, Finish, and Texture, and **Light** holds the lighting preset. Expand **Light settings** for Exposure, Reflection, and Direction. Open **Settings** for the source thumbnail, background, PNG options, and depth tools. A short or landscape viewport can scroll as a page.
 
 [Mobile controls](docs/mobile-review.webp) · [Width comparison](docs/mobile-width-review.webp)
 
@@ -73,9 +73,21 @@ The **Formation** selector adds four time-based processes alongside the existing
 
 The Phase 2.1 baseline is tagged [stable-light-surface](https://github.com/petandb-bot/object/tree/stable-light-surface).
 
+## Spatial Composition
+
+Photographic region boundaries, depth changes, and visual texture guide the spacing, orientation, and weight of each part. Regional Cast and Effigy offset their volumes in depth. Aggregate anchors spans in the bodies they connect. Negative shapes its openings from connected areas of the source. Remains exposes localized breaks, and Reverse places supports and recesses behind its photographic surface.
+
+Formation applies the same regional evidence to the placement and direction of early deposits. Accretion builds unequal strata, Excavation cuts across depth bands, Negotiation keeps selected gaps open between advancing fronts, and Differentiation varies the density and shelter around its inclusions. Matter alters the spacing, thickness, or flexibility of these structures.
+
+- [Morphology and source comparison](docs/spatial-composition-review.webp)
+- [Age, seed, Matter, and view comparison](docs/spatial-formation-review.webp)
+- [Review notes and performance measurements](docs/spatial-review.md)
+
+The mobile baseline is tagged [stable-mobile-studio](https://github.com/petandb-bot/object/tree/stable-mobile-studio).
+
 ### Review build
 
-Download **object-mobile-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
+Download **object-spatial-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
 
 To regenerate the browser captures, start `npm run preview` after building. Install Playwright with `npm install --no-save --package-lock=false playwright` and `npx playwright install chromium`. The capture script takes the app URL, an output directory, and at least two local photos. It always includes the bundled sandstone sample.
 
