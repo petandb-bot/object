@@ -2,6 +2,7 @@ import { clamp } from '../analysis/features'
 import { mix, random } from '../analysis/random'
 import { regionCell, type Region, type RegionMap } from '../analysis/regions'
 import type { Vec } from '../engines/types'
+import { intervalOffset, spatialSurvey } from '../spatial/layout'
 import { profiles } from './behavior'
 import { extrudeMask, maskDistance } from './masks'
 import { carving, solid } from './operators'
@@ -10,6 +11,7 @@ import type { Behavior, Body, Field, MorphSettings } from './types'
 
 export function makeComposition(map: RegionMap, settings: MorphSettings, compact: boolean) {
   const rng = random(settings.seed)
+  const spatial = spatialSurvey(map)
   const materialRandom = random(settings.materialSeed ?? settings.seed ^ 0x536425)
   const materialPhase = materialRandom() * Math.PI * 2
   const matter = (automatic: Behavior) => settings.matter ?? automatic
@@ -39,7 +41,11 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
     Math.atan2(-Math.sin(r.direction) * height, Math.cos(r.direction) * width)
 
   function body(r: Region, role: Behavior, spread = 1, thickness = settings.mass): Body {
-    const direction = worldDirection(r) + bias * (1 - settings.memory * 0.67)
+    const base = worldDirection(r)
+    const [riseX, riseY] = spatial.nodes[r.id].slope
+    const turn = clamp((riseY * Math.cos(base) - riseX * Math.sin(base)) * 3.1, -0.24, 0.24)
+    const direction =
+      base + bias * (1 - settings.memory * 0.67) + turn * (0.28 + settings.memory * 0.54)
     const cos = Math.cos(direction),
       sin = Math.sin(direction)
     let major = 0,
@@ -82,6 +88,10 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
       sin = Math.sin(target.direction)
     const depthStrength = 0.23 + settings.memory * 0.47
     const thickness = target.radii[2] * profile.thickness
+    const {
+      slope: [riseX, riseY],
+      emphasis,
+    } = spatial.nodes[region.id]
     const phase = materialPhase + region.id * 0.71
     const base = extrudeMask(mask, {
       center: target.center,
@@ -98,8 +108,11 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
         const sag = profile.sag * Math.sin(axis * 1.75 + phase) * (1 + Math.abs(cross) * 0.3)
         const edgeFlow = clamp(-d / (0.32 + profile.bevel)) * profile.bevel * 0.47
         // Hard regions keep a crease. Softer profiles redistribute thickness towards their interior.
-        const half = thickness * (1 + 0.44 * localDepth) + edgeFlow + 0.13 * profile.fold * ripples
-        return [localDepth * depthStrength + crease + sag, half]
+        const taper = clamp(axis * (0.11 + emphasis * 0.13) * Math.sign(riseX || 1), -0.26, 0.26)
+        const lean = (riseX * (x - origin[0]) + riseY * (y - origin[1])) * 0.68
+        const half =
+          thickness * (1 + 0.44 * localDepth + taper) + edgeFlow + 0.13 * profile.fold * ripples
+        return [localDepth * depthStrength + crease + sag + lean, half]
       },
     })
     const internal = profiles[role].internal
@@ -191,9 +204,11 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
   }
 
   function linkBetween(a: number, b: number) {
-    const low = Math.min(a, b)
-    const high = Math.max(a, b)
-    return map.links.find((link) => link.a === low && link.b === high)
+    return spatial.between(a, b)?.edge
+  }
+
+  function interval(origin: Region, region: Region, role: Behavior, spread: number) {
+    return intervalOffset(map, origin, region, [width, height], role, settings, spread)
   }
 
   function branching(region: Region, from: Vec, to: Vec, relief = 0.17) {
@@ -237,6 +252,8 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
     materialPhase,
     paint,
     linkBetween,
+    spatial,
+    interval,
     worldDirection,
     compact,
   }

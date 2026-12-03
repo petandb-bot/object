@@ -2,6 +2,7 @@ import { clamp } from '../analysis/features'
 import { random } from '../analysis/random'
 import { regionCell, type RegionMap } from '../analysis/regions'
 import type { Vec } from '../engines/types'
+import { intervalOffset, spatialMatter, spatialSurvey } from '../spatial/layout'
 import { maskDistance } from '../morphology/masks'
 import type { Behavior } from '../morphology/types'
 import type { FormationSeed, FormationSettings } from './types'
@@ -98,7 +99,8 @@ export function seedsFrom(map: RegionMap, settings: FormationSettings): Formatio
 
 export function makeFields(map: RegionMap, settings: FormationSettings, compact: boolean) {
   const [width, height] = sourceSize(map)
-  const seeds = seedsFrom(map, settings)
+  const origins = seedsFrom(map, settings)
+  const photo = spatialSurvey(map)
   const matter: Behavior =
     settings.matter ??
     (
@@ -110,6 +112,52 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
       } as const
     )[settings.engine]
   const material = materials[matter]
+  const initial = map.regions[origins[0].region]
+  const opening = spatialMatter[matter].opening
+  const spread =
+    settings.engine === 'negotiation' ? 1.13 : settings.engine === 'excavation' ? 0.32 : 0.76
+  const seeds = origins.map((seed, i): FormationSeed => {
+    const region = map.regions[seed.region]
+    const [a, b, c] = intervalOffset(map, initial, region, [width, height], matter, settings, spread)
+    const node = photo.nodes[seed.region]
+    const weight = clamp(node.weight / photo.nodes[initial.id].weight)
+    const angle = Math.atan2(seed.axis[1], seed.axis[0])
+    const change = clamp(
+      (node.slope[1] * seed.axis[0] - node.slope[0] * seed.axis[1]) * 2.4,
+      -0.24,
+      0.24,
+    )
+    return {
+      ...seed,
+      point: [
+        clamp(seed.point[0] + a, -width / 2 - 0.32, width / 2 + 0.32),
+        clamp(seed.point[1] + b, -height / 2 - 0.32, height / 2 + 0.32),
+        clamp(seed.point[2] + c, -1.25, 1.25),
+      ],
+      axis: [Math.cos(angle + change), Math.sin(angle + change)],
+      size: [
+        seed.size[0] * (i ? 0.92 + 0.09 * weight : 1.1),
+        seed.size[1] * (i ? 0.78 + 0.19 * weight : 1.04),
+        seed.size[2] * (i ? 0.71 + 0.21 * weight : 1.12),
+      ],
+    }
+  })
+  const strongestGap = seeds
+    .slice(1)
+    .map((seed) => ({ seed, link: photo.between(initial.id, seed.region) }))
+    .filter(({ link }) => link)
+    .sort((a, b) => (b.link?.interval ?? 0) - (a.link?.interval ?? 0))[0]
+  const opposing = strongestGap?.seed
+  const [mainX, mainY, mainZ] = seeds[0].point
+  const gapX = opposing ? (mainX + opposing.point[0]) * 0.5 : mainX
+  const gapY = opposing ? (mainY + opposing.point[1]) * 0.5 : mainY
+  const gapZ = opposing ? (mainZ + opposing.point[2]) * 0.5 : mainZ
+  const [axisX, axisY] = seeds[0].axis
+  const laneStrength =
+    (strongestGap?.link?.interval ?? 0) * opening * (settings.engine === 'negotiation' ? 1.13 : 0.47)
+  const links = seeds.map((from) =>
+    seeds.map((to) => photo.between(from.region, to.region)?.cohesion ?? 0),
+  )
   const step = compact ? 0.186 : 0.149
   const half: Vec = [width * 0.5 + 0.86, height * 0.5 + 0.86, 1.96]
   const [nx, ny, nz] = half.map((size) => Math.ceil(size / step) * 2 + 1)
@@ -130,6 +178,8 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
   const surface = new Uint16Array(layer)
   const barrier = new Float32Array(layer)
   const attraction = new Float32Array(layer)
+  const lanes = new Float32Array(layer)
+  const relief = new Float32Array(layer)
   for (let i = 0; i < layer; i++) {
     const [x, y] = point(i)
     const j = regionCell(map, x / width + 0.5, 0.5 - y / height)
@@ -137,6 +187,13 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
     const r = map.regions[map.labels[j]]
     barrier[i] = clamp(map.edge[j] * 0.49 + map.voidness[j] * 0.78)
     attraction[i] = clamp(r.importance * 0.4 + map.depth[j] * 0.43 + map.texture[j] * 0.16)
+    const along = (x - gapX) * axisX + (y - gapY) * axisY
+    const across = (y - gapY) * axisX - (x - gapX) * axisY
+    lanes[i] =
+      clamp(1 - Math.abs(along + across * 0.24) / 0.58) *
+      clamp(1 - Math.abs(across) / 1.24) *
+      laneStrength
+    relief[i] = (map.depth[j] - initial.depth) * 0.54
   }
   const domains = seeds.map(() => new Float32Array(size))
   const preferred = new Uint8Array(size)
@@ -151,6 +208,35 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
   })
   const erosion = new Float32Array(size)
   const primary = seeds[0]
+  const envelope =
+    settings.engine === 'negotiation' ? 1.12 : settings.engine === 'excavation' ? 1.18 : 1.06
+  const regional = seeds.map((seed) => {
+    const [a, b] = seed.point
+    const [dx, dy] = seed.axis
+    const along = new Float32Array(layer)
+    const across = new Float32Array(layer)
+    const cap = new Float32Array(layer)
+    for (let i = 0; i < layer; i++) {
+      const [x, y] = point(i)
+      along[i] = (x - a) * dx + (y - b) * dy
+      across[i] = (y - b) * dx - (x - a) * dy
+      cap[i] =
+        Math.sin(along[i] * 4.8 + across[i] * 1.7 + seed.region * 0.41) *
+        (settings.engine === 'accretion' ? 0.14 : 0.066)
+    }
+    const shift = 0.1 + 0.06 * photo.nodes[seed.region].emphasis
+    return {
+      along,
+      across,
+      cap,
+      shift,
+      sourceDepth: map.regions[seed.region].depth,
+      z: seed.point[2],
+      invLength: 1 / (seed.size[0] * material.length),
+      invWidth: 1 / (seed.size[1] * material.width),
+      invThickness: 1 / (seed.size[2] * material.thickness),
+    }
+  })
   for (let k = 1; k < nz - 1; k++)
     for (let j = 1; j < ny - 1; j++)
       for (let i = 1; i < nx - 1; i++) {
@@ -161,26 +247,24 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
         let best = -Infinity
         for (let n = 0; n < seeds.length; n++) {
           const seed = seeds[n]
-          const [a, b, c] = seed.point
-          const [dx, dy] = seed.axis
-          const along = (x - a) * dx + (y - b) * dy
-          const across = (y - b) * dx - (x - a) * dy
-          const shift = seed.polarity * (0.12 + attraction[column] * 0.15)
-          const depth = z - c - (map.depth[source] - map.regions[seed.region].depth) * 0.48
-          const seam =
-            Math.sin(along * 4.8 + across * 1.7 + n) * (settings.engine === 'accretion' ? 0.13 : 0.066)
-          const long = (along + depth * shift) / (seed.size[0] * material.length)
-          const wide = (across - depth * shift * 0.48) / (seed.size[1] * material.width)
-          const tall = (depth + shift * along + seam) / (seed.size[2] * material.thickness)
-          const envelope =
-            settings.engine === 'negotiation' ? 1.12 : settings.engine === 'excavation' ? 1.18 : 1.06
+          const patch = regional[n]
+          const along = patch.along[column],
+            across = patch.across[column]
+          const shift = seed.polarity * (patch.shift + attraction[column] * 0.15)
+          const depth = z - patch.z - (map.depth[source] - patch.sourceDepth) * 0.48
+          const long = Math.abs((along + depth * shift) * patch.invLength)
+          const wide = Math.abs((across - depth * shift * 0.48) * patch.invWidth)
+          const tall = Math.abs((depth + shift * along + patch.cap[column]) * patch.invThickness)
           const support =
-            envelope -
-            (Math.abs(long) ** 2.8 + Math.abs(wide) ** 3.2 + Math.abs(tall) ** 3.3) ** 0.41 +
-            attraction[column] * 0.15 -
-            barrier[column] * 0.13 +
-            (map.labels[source] === seed.region ? 0.09 : 0) +
-            footprints[n][column] * (0.71 + settings.memory * 0.59)
+            Math.max(long, wide, tall) > 1.75
+              ? -1
+              : envelope -
+                (long ** 2.8 + wide ** 3.2 + tall ** 3.3) ** 0.41 +
+                attraction[column] * 0.15 -
+                barrier[column] * 0.13 +
+                (map.labels[source] === seed.region ? 0.09 : 0) +
+                footprints[n][column] * (0.71 + settings.memory * 0.59) -
+                lanes[column] * (1 - Math.min(0.95, Math.abs(z - gapZ) * 0.53))
           domains[n][cell] = support
           if (support > best) {
             best = support
@@ -199,23 +283,19 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
           b -
           0.25 * primary.polarity -
           a * 0.26 -
-          z * 0.33 +
+          z * 0.33 -
+          relief[column] +
           Math.sin(a * 3.5 + settings.seed * 0.00017) * 0.11
         const channel = clamp(1 - Math.abs(cut) / (0.43 + settings.complexity * 0.34))
         const base = Math.max(0, -z + primary.point[2] - 0.39) * 0.25
         erosion[cell] = clamp(
-          channel * 0.75 + barrier[column] * 0.45 + map.voidness[source] * 0.2 - base,
+          channel * 0.72 +
+            barrier[column] * 0.49 +
+            map.voidness[source] * 0.2 +
+            lanes[column] * 0.62 -
+            base,
         )
       }
-  const links = seeds.map((from) =>
-    seeds.map((to) => {
-      const link = map.links.find(
-        (edge) =>
-          edge.a === Math.min(from.region, to.region) && edge.b === Math.max(from.region, to.region),
-      )
-      return link ? link.affinity + Math.min(0.24, link.shared * 0.016) : 0
-    }),
-  )
   return {
     map,
     width,
@@ -235,6 +315,9 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
     surface,
     barrier,
     attraction,
+    lanes,
+    gapZ,
+    spatialNodes: seeds.map((seed) => photo.nodes[seed.region]),
     preferred,
     domains,
     erosion,

@@ -116,7 +116,7 @@ export class History {
             t - state.birth[i] >= 5 &&
             own >= 5 &&
             f.domains[n][i] > 0.29 &&
-            state.density[i] > 157,
+            state.density[i] > 152 + f.lanes[i % f.layer] * 55,
         )
         if (!open) continue
         if (eroding) {
@@ -144,14 +144,18 @@ export class History {
           const source = f.surface[column]
           const negativeSpace = f.map.voidness[source] > 0.56 && f.barrier[column] > 0.45
           if (negativeSpace && support < 0.51) continue
-          const sediment = eroding && f.point(next)[2] < -0.47 && state.erosion[i] > 1 && support > 0.27
+          const depth = (Math.floor(next / f.layer) - f.center[2]) * f.step
+          const reserve = f.lanes[column] > 0.21 && Math.abs(depth - f.gapZ) < 0.41
+          if (reserve && (negotiate || t < 12) && support < 0.44) continue
+          const sediment = eroding && depth < -0.47 && state.erosion[i] > 1 && support > 0.27
           if (eroding && !sediment) continue
           const preferred = f.preferred[next]
           const affinity = f.links[n][preferred]
           const rival = preferred !== n
           if (negotiate && rival) {
             const difference = f.domains[preferred][next] - support
-            if (difference > 0.18 + s.cohesion * 0.12 || (affinity < 0.36 && support < 0.43)) continue
+            if (difference > 0.16 + s.cohesion * 0.12 || (affinity < 0.36 && support < 0.43)) continue
+            if (reserve && t < 16 && affinity < 0.56) continue
           }
           let nearby = 0
           for (const delta of f.offsets) {
@@ -203,7 +207,16 @@ export class History {
         const micro = variation(materialSeed, i, n)
         state.owner[i] = n + 1
         state.birth[i] = t
-        state.density[i] = Math.round(104 + f.material.packing * 77 + micro * 34 + f.domains[n][i] * 29)
+        state.density[i] = Math.min(
+          255,
+          Math.round(
+            100 +
+              f.material.packing * 75 +
+              micro * 31 +
+              f.domains[n][i] * 28 +
+              f.spatialNodes[n].emphasis * 19,
+          ),
+        )
         state.occupied++
         proposals[i] = scores[i] = 0
       }

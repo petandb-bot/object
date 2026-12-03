@@ -1,3 +1,5 @@
+import { attachment, span } from '../spatial/geometry'
+import { spatialMatter } from '../spatial/layout'
 import { profiles } from './behavior'
 import { delamination, pockets, pocketCut, type Composition } from './composition'
 import { accretion, bridging, carving, solid, suspension } from './operators'
@@ -17,57 +19,73 @@ export function aggregate(c: Composition): Plan {
   const axis = c.worldDirection(primary) + c.bias * 0.32
   const spread = [Math.cos(axis), Math.sin(axis)]
   const cores = members.map((region, i) => {
-    const target = c.body(region, kind, 1, s.mass * (i === 0 ? 1 : 0.66))
-    const link = c.linkBetween(primary.id, region.id)
-    const gap =
-      i === 0 ? 0 : (1 - s.cohesion) * 0.62 + (separated ? (1 - (link?.affinity ?? 0)) * 0.75 : 0.12)
-    const stagger = i === 0 ? 0 : (separated ? 0.38 : 0.15) * (i % 2 === 0 ? -1 : 1)
-    const stretch = axial ? (i === 0 ? -0.34 : 0.66 + i * 0.15) : 0
+    const weight = c.spatial.nodes[region.id].weight / c.spatial.nodes[primary.id].weight
+    const target = c.body(
+      region,
+      kind,
+      1,
+      s.mass * (i === 0 ? 1.12 : 0.42 + 0.32 * Math.min(1, weight)),
+    )
+    const [dx, dy, dz] = c.interval(primary, region, kind, separated ? 1.58 : 0.54)
+    const stagger = i === 0 ? 0 : (separated ? 0.34 : 0.12) * (i % 2 === 0 ? -1 : 1)
+    const stretch = axial ? (i === 0 ? -0.26 : 0.37 + i * 0.13) : 0
     return suspension(target, [
-      target.center[0] * gap + stretch * spread[0],
-      target.center[1] * gap + stagger + stretch * spread[1],
-      (rng() - 0.5) * (0.63 + s.complexity) + stagger,
+      dx + stretch * spread[0],
+      dy + stagger + stretch * spread[1],
+      dz + (rng() - 0.5) * (0.49 + s.complexity * 0.55) + stagger,
     ])
   })
-  const scales = members.map((_, i) => {
-    if (axial) return i === 0 ? 0.7 : 0.56
-    return i === 0 ? 1 : separated ? 0.72 + 0.2 * rng() : 0.9
+  const scales = members.map((region, i) => {
+    if (!i) return axial ? 0.79 : 1.05
+    const weight = Math.min(1, c.spatial.nodes[region.id].weight / c.spatial.nodes[primary.id].weight)
+    return (axial ? 0.53 : separated ? 0.61 : 0.77) + weight * 0.19
   })
   const anchors = members.map((region, i) => c.anchor(region, cores[i], scales[i]))
   const parts: Plan['parts'] = []
   const masses = members.map((region, i) =>
     c.contour(region, cores[i], kind, scales[i], i === 0 ? 0.06 : 0),
   )
-  const links = members
+  const joins = members
     .flatMap((left, a) =>
-      members.slice(a + 1).map((right, i) => ({
-        a,
-        b: a + i + 1,
-        edge: c.linkBetween(left.id, right.id),
-      })),
+      members.slice(a + 1).flatMap((right, index) => {
+        const b = a + index + 1
+        const relation = c.spatial.between(left.id, right.id)
+        if (axial ? a !== 0 : !relation) return []
+        const distance = Math.hypot(...anchors[b].map((coordinate, i) => coordinate - anchors[a][i]))
+        const reach = distance > 0.45 && distance < 3.2 ? 0.19 : 0
+        let gap = 0
+        if (axial) {
+          const center = span(anchors[a], anchors[b], 0, 0)
+          const clearance = Math.min(...masses.map((field) => field(...center)))
+          // A fiber bundle can cross open space between regions that never touched in the photograph.
+          const lateral = Math.hypot(anchors[b][0] - anchors[a][0], anchors[b][1] - anchors[a][1])
+          gap = Math.min(0.72, Math.max(0, clearance) * 2.7) + lateral * 0.84
+        }
+        const score =
+          (relation?.cohesion ?? 0) +
+          reach +
+          gap +
+          (a === 0 ? 0.14 : 0) -
+          (relation?.interval ?? 0) * 0.16
+        return [{ a, b, relation, score }]
+      }),
     )
-    .filter((link) => link.edge)
-    .sort((a, b) => b.edge!.affinity - a.edge!.affinity)
-  const primaryLinks = axial ? links.filter((link) => link.a === 0) : []
-  const spanScore = (link: (typeof links)[number]) => {
-    const span = Math.hypot(...anchors[link.b].map((coordinate, axis) => coordinate - anchors[link.a][axis]))
-    return span * (0.35 + (link.edge?.affinity ?? 0))
-  }
-  primaryLinks.sort((a, b) => spanScore(b) - spanScore(a))
-  const join = (axial ? primaryLinks[0] : links.find((link) => link.edge!.affinity > 0.16)) ?? links[0]
+    .sort((a, b) => b.score - a.score)
+  const join = joins[0]
   if (join) {
-    const left = anchors[join.a],
-      right = anchors[join.b]
+    const left = attachment(masses[join.a], anchors[join.a], anchors[join.b])
+    const right = attachment(masses[join.b], anchors[join.b], anchors[join.a])
     const tension = profile.morphology.tension
+    const mechanics = spatialMatter[kind]
     if (kind === 'fiber') {
-      parts.push(...c.branching(members[join.a], left, right, 0.51))
+      parts.push(...c.branching(members[join.a], left, right, 0.29))
     } else if (kind === 'skin' || (s.complexity > 0.29 && (separated || s.complexity > 0.5))) {
       const support: Behavior = kind === 'skin' ? 'alloy' : 'skin'
       parts.push(
         delamination(
           left,
           right,
-          (1 - tension) * 0.48 + c.bias * 0.36,
+          (1 - tension) * 0.49 + (join.relation?.interval ?? 0) * 0.32 + c.bias * 0.36,
           0.45 + s.cohesion * 0.8,
           c.paint('skin', [members[join.a].id, members[join.b].id], 0.72),
           tension,
@@ -89,7 +107,11 @@ export function aggregate(c: Composition): Plan {
       }
     } else if (s.cohesion < 0.45) {
       parts.push(...c.branching(members[join.a], left, right))
-    } else masses.push(bridging(left, right, 0.115 + s.mass * 0.15))
+    } else {
+      const joint = span(left, right, c.bias * mechanics.bend, -0.19 * mechanics.bend)
+      const neck = (0.105 + s.mass * 0.144) * mechanics.join
+      masses.push(bridging(left, joint, neck), bridging(joint, right, neck * 0.77))
+    }
   }
 
   if (kind === 'wax' && members.length > 1) {

@@ -83,5 +83,4 @@ export function initMobileLayout() {
 
   layout()
   compact.addEventListener('change', layout)
-  return compact
 }
