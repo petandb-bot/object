@@ -41,3 +41,28 @@ Set `OBJECT_SPATIAL_BENCHMARK=1` on the same capture command to run the timing t
 - The rear of sandstone Reverse has a lower diagonal connection. In the portrait, Regional Effigy retains recognizable photographic traces around the thinner joint.
 - Sandstone Negative still reads as a slab from the side. On the brick wall source, the round opening seen on the right of the baseline gives way to a flatter lobe. The degree of change depends on how the source decomposes into regions.
 - In sandstone Aggregate, Fiber spans the gap from the main block to the small lobe where Wax stays compact. Auto Matter still leaves a separate side fragment in the rocket Aggregate. On the low-contrast source, areas of Negative remain visually similar across some seeds. The sheets retain these cases alongside the stronger results.
+
+## Worker timings and mesh sizes
+
+Median of three paired Chromium runs on the bundled sandstone, using default shape controls and Auto Matter. Times exclude image analysis, WebGL rendering, and PNG export. Mesh faces are the display counts. Grid resolution is listed as reported by the worker.
+
+| Tier | Engine | Operation | Time (ms) | Faces | Grid |
+| --- | --- | --- | ---: | ---: | ---: |
+| Standard | Aggregate | First generation | 181 → 169 | 5,332 → 5,356 | 54 |
+| Standard | Aggregate | Mutate | 124 → 118 | 6,036 → 6,252 | 54 |
+| Standard | Negotiation | First generation | 309 → 214 | 10,228 → 10,108 | 49 |
+| Standard | Negotiation | Mutate | 160 → 141 | 10,408 → 10,792 | 49 |
+| Standard | Negotiation | Cached Age 65 | 47 → 28 | 10,088 → 9,228 | 49 |
+| Compact | Aggregate | First generation | 82 → 105 | 2,692 → 2,920 | 39 |
+| Compact | Aggregate | Mutate | 57 → 56 | 3,248 → 3,412 | 39 |
+| Compact | Negotiation | First generation | 204 → 118 | 7,176 → 6,160 | 39 |
+| Compact | Negotiation | Mutate | 98 → 95 | 5,708 → 5,896 | 39 |
+| Compact | Negotiation | Cached Age 65 | 11 → 10 | 6,232 → 5,704 | 39 |
+
+Values compare Mobile Studio → Phase 4. This measurement reflects one source and a Linux test environment. Mobile layout coverage uses browser emulation. Physical iPhone timing and export remain unmeasured.
+
+Compact Aggregate added 23 ms on the first generation in this run. The largest face increase in the table is 384 faces for Standard Negotiation after Mutate. Standard and Compact retained their respective grid resolutions.
+
+## Verification
+
+The unit suite covers deterministic replay, six Matter choices, mask outlines, attachment depth, finite geometry, and both worker budgets. The browser review checked the 16 selectable engines and both Classic variants of Cast and Effigy, stale worker responses, Undo, cached Age, and Finish and Light reuse. Chromium exported both 2048 and 4096 px PNGs with transparent, translucent, and opaque pixels. The mobile review ran on Chromium and WebKit at widths from 320 to 440 px, with portrait, short, landscape, and desktop-breakpoint cases.
