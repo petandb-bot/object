@@ -27,7 +27,7 @@ const sourceThumb = element<HTMLImageElement>('source-thumb')
 const photo = element<HTMLButtonElement>('photo')
 const undo = element<HTMLButtonElement>('undo')
 const mutate = element<HTMLButtonElement>('mutate')
-const compactUI = initMobileLayout()
+initMobileLayout()
 const retryButton = element<HTMLButtonElement>('retry')
 const progress = element<HTMLProgressElement>('process-progress')
 const defaults: Design = {
@@ -158,14 +158,13 @@ const lightInputs = [
 
 let lightExpanded = false
 function updateLightDisclosure() {
-  lightControls.hidden = !compactUI.matches && !lightExpanded
+  lightControls.hidden = !lightExpanded
   lightToggle.setAttribute('aria-expanded', String(!lightControls.hidden))
 }
 lightToggle.addEventListener('click', () => {
   lightExpanded = !lightExpanded
   updateLightDisclosure()
 })
-compactUI.addEventListener('change', updateLightDisclosure)
 updateLightDisclosure()
 function changeLight() {
   lightState = {

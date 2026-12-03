@@ -339,6 +339,7 @@ try {
     await phone.goto(url)
     const height = await phone.locator('#viewport').evaluate((el) => el.clientHeight)
     await phone.getByRole('tab', { name: 'Light', exact: true }).tap()
+    await phone.getByRole('button', { name: 'Light settings', exact: true }).tap()
     assert(await phone.getByRole('slider', { name: 'Direction', exact: true }).isVisible())
     await phone.getByRole('combobox', { name: 'Light', exact: true }).selectOption('archive')
     assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

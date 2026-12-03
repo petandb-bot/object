@@ -1,20 +1,18 @@
+import { span } from '../spatial/geometry'
 import { profiles } from './behavior'
 import { delamination, growth, pockets, pocketCut, type Composition } from './composition'
 import { accretion, bridging, carving, folding, solid, suspension } from './operators'
 import type { Plan } from './plan'
-import type { Vec } from '../engines/types'
 
 export function castForm(c: Composition): Plan {
   const { settings: s, rng } = c
   const kind = c.matter('wax')
   const members = c.structural.slice(0, 2 + Math.floor(s.complexity * 2 + rng() * 2))
-  const bodies = members.map((r, i) =>
-    suspension(c.body(r, kind, 1.15, s.mass * (0.94 - i * 0.1)), [
-      (rng() - 0.5) * 0.14,
-      (rng() - 0.5) * 0.12,
-      -i * 0.19,
-    ]),
-  )
+  const bodies = members.map((r, i) => {
+    const [x, y, z] = c.interval(members[0], r, kind, 0.41)
+    const step = (r.depth - members[0].depth) * (0.44 + s.memory * 0.28)
+    return suspension(c.body(r, kind, 1.15, s.mass * (0.94 - i * 0.1)), [x, y, z + step - i * 0.1])
+  })
   const first = bodies[0]
   const backing = solid({
     center: [first.center[0] + c.bias, first.center[1] - 0.2, first.center[2] - 0.54],
@@ -54,8 +52,8 @@ export function effigyForm(c: Composition): Plan {
   const members = c.structural.slice(0, 2 + Math.floor(s.complexity * 2 + rng() * 2))
   const bodies = members.map((r, i) => {
     const body = c.body(r, kind, i === 0 ? 1.03 : 0.66, s.mass * (i === 0 ? 1 : 0.61))
-    const spread = 0.2 + (1 - s.cohesion) * 0.48
-    return suspension(body, [body.center[0] * spread, body.center[1] * spread, (rng() - 0.5) * 0.94])
+    const [x, y, z] = c.interval(members[0], r, kind, 0.9 + (1 - s.cohesion) * 0.51)
+    return suspension(body, [x, y, z + (rng() - 0.5) * 0.62])
   })
   const first = bodies[0]
   const last = bodies.at(-1)!
@@ -64,9 +62,13 @@ export function effigyForm(c: Composition): Plan {
   const lastAnchor = c.anchor(members.at(-1)!, last, 0.78)
   const parts: Plan['parts'] = []
   if (last !== first) {
-    const [x, y, z] = firstAnchor
-    const [a, b, d] = lastAnchor
-    const elbow: Vec = [(x + a) * 0.5 + c.bias, (y + b) * 0.5 + 0.29, Math.min(z, d) - 0.55]
+    const relation = c.spatial.between(members[0].id, members.at(-1)!.id)
+    const elbow = span(
+      firstAnchor,
+      lastAnchor,
+      c.bias + 0.38 + (relation?.interval ?? 0.2) * 0.3,
+      -0.52,
+    )
     if (s.cohesion > 0.34)
       supports.push(
         bridging(firstAnchor, elbow, 0.19 + s.mass * 0.11),

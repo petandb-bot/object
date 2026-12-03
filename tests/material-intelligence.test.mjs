@@ -190,3 +190,47 @@ test('generation reports an empty field instead of replacing the previous sculpt
     /no visible surface/,
   )
 })
+
+const { spatialSurvey, intervalOffset } = await load('spatial/layout')
+const { attachment, maskedOpening } = await load('spatial/geometry')
+
+test('photo boundaries establish depth intervals and Matter changes their reach', () => {
+  const map = source(buildings)
+  const graph = spatialSurvey(map)
+  assert.equal(spatialSurvey(map), graph)
+  const links = map.links.map(({ a, b }) => graph.between(a, b))
+  assert(links.length > 1)
+  const strongest = links.reduce((a, b) => (a.interval > b.interval ? a : b))
+  assert(strongest.interval > Math.min(...links.map((link) => link.interval)))
+  assert.equal(graph.between(strongest.edge.b, strongest.edge.a), strongest)
+  assert(graph.nodes.some((node) => Math.hypot(...node.slope) > 0.01))
+  const { a, b } = strongest.edge
+  const context = { seed: 639202, memory: 0.6, cohesion: 0.5, complexity: 0.6 }
+  const shift = (matter) =>
+    intervalOffset(map, map.regions[a], map.regions[b], [3, 3], matter, context, 0.9)
+  assert.deepEqual(shift('fiber'), shift('fiber'))
+  assert(Math.hypot(...shift('fiber').slice(0, 2)) > Math.hypot(...shift('wax').slice(0, 2)))
+})
+
+test('spans can move toward a gap while staying inside the solid at their base', () => {
+  const body = (x, y, z) => Math.hypot(x, y, z) - 0.6
+  const point = attachment(body, [0, 0, 0], [2, 0, 0])
+  assert(point[0] > 0.25)
+  assert(body(...point) <= -0.085)
+})
+
+test('a masked opening keeps its elongated outline and terminates within its depth', () => {
+  const map = source(buildings)
+  const c = makeComposition(map, morphSettings({ ...design, engine: 'negative' }), true)
+  const cells = Array.from({ length: map.labels.length }, (_, i) => i).filter(
+    (i) =>
+      Math.abs(((i % map.width) + 0.5) / map.width - 0.5) < 0.23 &&
+      Math.abs((Math.floor(i / map.width) + 0.5) / map.height - 0.5) < 0.065,
+  )
+  const hole = maskedOpening(c, { center: [0, 0, 0], cells }, [0, 0, 0], 1, 0.45)
+  assert(hole(0, 0, 0) < 0)
+  assert(hole(0.5, 0, 0) < 0)
+  assert(hole(0, 0.5, 0) > 0)
+  assert(hole(0, 0, -0.75) > 0)
+  assert(hole(0, 0, 0.75) > 0)
+})

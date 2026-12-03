@@ -1,3 +1,5 @@
+import { maskedOpening } from '../spatial/geometry'
+import { spatialMatter } from '../spatial/layout'
 import { profiles } from './behavior'
 import { pockets, pocketCut, type Composition } from './composition'
 import { extrudeMask, maskDistance } from './masks'
@@ -48,16 +50,19 @@ export function negative(c: Composition): Plan {
     })
   })
   const shelter = selected[0]
-  const cuts = selected
-    .slice(0, 1 + Math.floor(s.complexity * 2))
-    .map((p, i) =>
-      pocketCut(
-        { ...p, center: [p.center[0] + p.radii[0] * 0.49, p.center[1] + p.radii[1] * 0.17, 0] },
-        0.29 + s.complexity * 0.18,
-        0.29 - i * 0.24,
-        0.47 + s.mass * 0.65,
-      ),
+  const cuts = selected.slice(0, 1 + Math.floor(s.complexity * 2)).map((p, i) => {
+    const opening: Vec = [
+      p.center[0] + Math.cos(p.direction) * p.radii[0] * 0.23,
+      p.center[1] + Math.sin(p.direction) * p.radii[0] * 0.23,
+      i === 0 ? 0.1 : -0.27,
+    ]
+    const through = i === 0 && (s.complexity > 0.42 || p.score > 2.8)
+    const depth = through ? 0.78 + s.mass * 0.8 : 0.35 + s.mass * 0.35
+    return (
+      maskedOpening(c, p, opening, (0.24 + s.complexity * 0.17) * spatialMatter[kind].opening, depth) ??
+      pocketCut({ ...p, center: opening }, 0.34 + s.complexity * 0.16, opening[2], depth)
     )
+  })
   return {
     field: carving(
       folding(

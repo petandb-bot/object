@@ -1,3 +1,4 @@
+import { maskedOpening } from '../spatial/geometry'
 import { profiles } from './behavior'
 import { delamination, pockets, pocketCut, type Composition } from './composition'
 import { accretion, carving, suspension } from './operators'
@@ -15,7 +16,10 @@ export function remains(c: Composition): Plan {
   const root = c.anchor(primary, core)
   const [x, y, z] = root
   const [a, , d] = core.radii
-  const direction = core.direction + (rng() - 0.5) * 0.85
+  const [riseX, riseY] = c.spatial.nodes[primary.id].slope
+  const turn = Math.min(0.48, Math.hypot(riseX, riseY) * 4)
+  const direction =
+    core.direction + (rng() - 0.5) * 0.63 + Math.sin(Math.atan2(riseY, riseX) - core.direction) * turn
   const sign = rng() > 0.5 ? 1 : -1
   const dx = Math.cos(direction) * sign,
     dy = Math.sin(direction) * sign
@@ -36,15 +40,26 @@ export function remains(c: Composition): Plan {
     fracture,
     ...pockets(c)
       .slice(0, s.complexity > 0.66 ? 2 : 1)
-      .map((p) => pocketCut(p, 0.4, -0.44, 0.68)),
+      .map(
+        (p) =>
+          maskedOpening(c, p, [p.center[0], p.center[1], -0.48], 0.44, 0.57) ??
+          pocketCut(p, 0.4, -0.44, 0.68),
+      ),
   ]
-  const neighbors = surviving.slice(1)
+  const neighbors = surviving
+    .slice(1)
+    .sort(
+      (a, b) =>
+        (c.spatial.between(primary.id, b.id)?.cohesion ?? 0) -
+        (c.spatial.between(primary.id, a.id)?.cohesion ?? 0),
+    )
   const bodies = neighbors.map((region) =>
-    suspension(c.body(region, kind, 1, s.mass * 0.48), [
-      (rng() - 0.5) * 0.42,
-      (rng() - 0.5) * 0.35,
-      -0.24,
-    ]),
+    suspension(
+      c.body(region, kind, 1, s.mass * 0.43),
+      c
+        .interval(primary, region, kind, 0.66)
+        .map((value, axis) => value + (axis === 2 ? -0.31 : (rng() - 0.5) * 0.16)) as Vec,
+    ),
   )
   const forms = [main, ...neighbors.map((region, i) => c.contour(region, bodies[i], kind, 0.81, 0.026))]
   const field = carving(accretion(forms, profile.morphology.seam + s.cohesion * 0.14), cuts)

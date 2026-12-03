@@ -1,5 +1,5 @@
 import { clamp } from '../analysis/features'
-import { mix } from '../analysis/random'
+import { maskedOpening, span } from '../spatial/geometry'
 import { profiles } from './behavior'
 import { delamination, pockets, pocketCut, type Composition } from './composition'
 import { accretion, bridging, carving, solid } from './operators'
@@ -46,11 +46,8 @@ export function reverse(c: Composition): Plan {
     )
   for (const [index, region] of secondary.entries()) {
     const anchor = c.anchor(region, slabs[image.indexOf(region)])
-    const joint: Vec = [
-      mix(back[0], anchor[0], 0.36) + sign * 0.12,
-      mix(back[1], anchor[1], 0.38) + index * 0.23,
-      back[2] + 0.28,
-    ]
+    const link = c.spatial.between(main.id, region.id)
+    const joint = span(back, anchor, sign * (0.19 + (link?.interval ?? 0.2) * 0.6), -0.2 - index * 0.24)
     supports.push(bridging(anchor, joint, 0.15 + s.cohesion * 0.13), bridging(joint, back, 0.18))
     if (index === 0 || s.complexity > 0.69) {
       const end: Vec = [
@@ -64,7 +61,11 @@ export function reverse(c: Composition): Plan {
   const recesses = pockets(c)
   const cuts = (recesses.length ? recesses : [fallbackPocket(c)])
     .slice(0, 1 + Math.floor(s.complexity * 2))
-    .map((p) => pocketCut(p, 0.54 + s.complexity * 0.17, back[2] - 0.36, 0.53 + s.mass * 0.35))
+    .map(
+      (p) =>
+        maskedOpening(c, p, [p.center[0], p.center[1], back[2] - 0.36], 0.54, 0.53 + s.mass * 0.35) ??
+        pocketCut(p, 0.54 + s.complexity * 0.17, back[2] - 0.36, 0.53 + s.mass * 0.35),
+    )
   cuts.push(
     solid({
       center: [back[0] + sign * 0.13, back[1] + 0.13, back[2] - 0.35],
