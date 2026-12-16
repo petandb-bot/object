@@ -1,7 +1,7 @@
 import { maskedOpening } from '../spatial/geometry'
 import { profiles } from './behavior'
 import { delamination, pockets, pocketCut, type Composition } from './composition'
-import { accretion, carving, suspension } from './operators'
+import { carving, suspension } from './operators'
 import { type Plan } from './plan'
 import { surfaceNets } from './surface'
 import type { Vec } from '../engines/types'
@@ -62,7 +62,7 @@ export function remains(c: Composition): Plan {
     ),
   )
   const forms = [main, ...neighbors.map((region, i) => c.contour(region, bodies[i], kind, 0.81, 0.026))]
-  const field = carving(accretion(forms, profile.morphology.seam + s.cohesion * 0.14), cuts)
+  const field = carving(c.join(forms, profile.morphology.seam + s.cohesion * 0.14), cuts)
   const end: Vec = [
     x + dx * (breakAt + extent * 0.63),
     y + dy * (breakAt + extent * 0.63),
@@ -79,7 +79,7 @@ export function remains(c: Composition): Plan {
         peelEnd,
         0.39 + c.bias,
         0.43 + s.complexity * 0.55,
-        c.paint('skin', [primary.id, companion.id], 0.75, fracture),
+        c.paint('skin', [], 0.75, fracture, false, forms),
         0.71,
       ),
     )
@@ -97,7 +97,7 @@ export function remains(c: Composition): Plan {
     parts.push(
       surfaceNets(
         exposed,
-        c.paint('alloy', [primary.id], 0.2, fracture, true),
+        c.paint('alloy', [primary.id], 0.2, fracture, true, [lamina]),
         c.compact ? 29 : 40,
         'alloy',
         [4.2, 4.2, 2.8],
@@ -107,7 +107,7 @@ export function remains(c: Composition): Plan {
   return {
     field,
     behavior: kind,
-    paint: c.paint(kind, [primary.id], 0.55, fracture),
+    paint: c.paint(kind, [], 0.55, fracture, false, forms),
     parts,
     half: [4.3, 4.3, 2.9],
   }

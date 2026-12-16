@@ -1,3 +1,4 @@
+import { refineDepth } from '../analysis/depth'
 import { decompose, type RegionMap } from '../analysis/regions'
 import { FormationCache } from '../formation/cache'
 import { aggregate } from '../morphology/aggregate'
@@ -26,7 +27,8 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
       revision = data.revision
       compact = data.compact
       const start = performance.now()
-      map = decompose(data.features, compact ? 51 : 68)
+      const photo = data.photo && refineDepth(data.photo.raster, data.photo.guide, compact ? 224 : 320)
+      map = decompose(data.features, compact ? 51 : 68, photo)
       const { width, height, labels, voidness, links } = map
       const regions = map.regions.map(
         ({ id, centroid, direction, elongation, role, color, boundary }) => ({
@@ -49,6 +51,11 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
           regions,
           voidness,
           links,
+          depth: photo && {
+            width: photo.width,
+            height: photo.height,
+            values: Uint8Array.from(photo.depth, (value) => Math.round(value * 255)),
+          },
           analysisMs: performance.now() - start,
         },
       })

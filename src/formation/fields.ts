@@ -1,3 +1,4 @@
+import { depthSampler } from '../analysis/depth'
 import { clamp } from '../analysis/features'
 import { random } from '../analysis/random'
 import { regionCell, type RegionMap } from '../analysis/regions'
@@ -45,7 +46,10 @@ export function seedsFrom(map: RegionMap, settings: FormationSettings): Formatio
   const ranks = map.regions
     .map((region) => ({
       region,
-      strength: region.importance * (0.53 + region.depth * 0.82) + region.edge * 0.16 + rng() * 0.09,
+      strength:
+        region.importance * (0.53 + region.depth * 0.82 + (region.prominence ?? 0) * 0.41) +
+        region.edge * 0.16 +
+        rng() * 0.09,
     }))
     .sort((a, b) => b.strength - a.strength)
   const secondary = ranks.filter(
@@ -100,6 +104,11 @@ export function seedsFrom(map: RegionMap, settings: FormationSettings): Formatio
 export function makeFields(map: RegionMap, settings: FormationSettings, compact: boolean) {
   const [width, height] = sourceSize(map)
   const origins = seedsFrom(map, settings)
+  const depthField = map.photo
+  const localDepth = depthField && depthSampler(depthField.width, depthField.height, depthField.depth)
+  const globalDepth = depthField && depthSampler(depthField.width, depthField.height, depthField.global)
+  const discontinuity =
+    depthField && depthSampler(depthField.width, depthField.height, depthField.boundary)
   const photo = spatialSurvey(map)
   const matter: Behavior =
     settings.matter ??
@@ -122,6 +131,7 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
     const node = photo.nodes[seed.region]
     const weight = clamp(node.weight / photo.nodes[initial.id].weight)
     const angle = Math.atan2(seed.axis[1], seed.axis[0])
+    const recession = globalDepth ? (globalDepth(...seed.uv) - 0.5) * 0.22 : 0
     const change = clamp(
       (node.slope[1] * seed.axis[0] - node.slope[0] * seed.axis[1]) * 2.4,
       -0.24,
@@ -132,7 +142,7 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
       point: [
         clamp(seed.point[0] + a, -width / 2 - 0.32, width / 2 + 0.32),
         clamp(seed.point[1] + b, -height / 2 - 0.32, height / 2 + 0.32),
-        clamp(seed.point[2] + c, -1.25, 1.25),
+        clamp(seed.point[2] + c + recession, -1.25, 1.25),
       ],
       axis: [Math.cos(angle + change), Math.sin(angle + change)],
       size: [
@@ -180,12 +190,18 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
   const attraction = new Float32Array(layer)
   const lanes = new Float32Array(layer)
   const relief = new Float32Array(layer)
+  const columnDepth = new Float32Array(layer)
+  const stepEdge = new Float32Array(layer)
   for (let i = 0; i < layer; i++) {
     const [x, y] = point(i)
-    const j = regionCell(map, x / width + 0.5, 0.5 - y / height)
+    const u = x / width + 0.5,
+      v = 0.5 - y / height
+    const j = regionCell(map, u, v)
+    columnDepth[i] = localDepth ? localDepth(u, v) : map.depth[j]
+    stepEdge[i] = discontinuity?.(u, v) ?? 0
     surface[i] = j
     const r = map.regions[map.labels[j]]
-    barrier[i] = clamp(map.edge[j] * 0.49 + map.voidness[j] * 0.78)
+    barrier[i] = clamp(map.edge[j] * 0.49 + map.voidness[j] * 0.78 + stepEdge[i] * 0.39)
     attraction[i] = clamp(r.importance * 0.4 + map.depth[j] * 0.43 + map.texture[j] * 0.16)
     const along = (x - gapX) * axisX + (y - gapY) * axisY
     const across = (y - gapY) * axisX - (x - gapX) * axisY
@@ -193,7 +209,7 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
       clamp(1 - Math.abs(along + across * 0.24) / 0.58) *
       clamp(1 - Math.abs(across) / 1.24) *
       laneStrength
-    relief[i] = (map.depth[j] - initial.depth) * 0.54
+    relief[i] = (columnDepth[i] - initial.depth) * 0.54
   }
   const domains = seeds.map(() => new Float32Array(size))
   const preferred = new Uint8Array(size)
@@ -225,12 +241,20 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
         (settings.engine === 'accretion' ? 0.14 : 0.066)
     }
     const shift = 0.1 + 0.06 * photo.nodes[seed.region].emphasis
+    const sourceDepth = map.regions[seed.region].depth
+    const stratification = Float32Array.from(columnDepth, (value, i) => {
+      const difference = value - sourceDepth
+      if (!depthField) return difference * 0.48
+      const own = map.labels[surface[i]] === seed.region
+      const gain = settings.engine === 'accretion' ? 0.86 : 0.69
+      return clamp(difference, -0.46, 0.46) * (own ? gain : gain * 0.42)
+    })
     return {
       along,
       across,
       cap,
       shift,
-      sourceDepth: map.regions[seed.region].depth,
+      stratification,
       z: seed.point[2],
       invLength: 1 / (seed.size[0] * material.length),
       invWidth: 1 / (seed.size[1] * material.width),
@@ -251,7 +275,7 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
           const along = patch.along[column],
             across = patch.across[column]
           const shift = seed.polarity * (patch.shift + attraction[column] * 0.15)
-          const depth = z - patch.z - (map.depth[source] - patch.sourceDepth) * 0.48
+          const depth = z - patch.z - patch.stratification[column]
           const long = Math.abs((along + depth * shift) * patch.invLength)
           const wide = Math.abs((across - depth * shift * 0.48) * patch.invWidth)
           const tall = Math.abs((depth + shift * along + patch.cap[column]) * patch.invThickness)
@@ -292,7 +316,9 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
           channel * 0.72 +
             barrier[column] * 0.49 +
             map.voidness[source] * 0.2 +
-            lanes[column] * 0.62 -
+            lanes[column] * 0.62 +
+            stepEdge[column] * 0.34 +
+            (map.occlusion?.[source] ?? 0) * 0.19 -
             base,
         )
       }
@@ -308,6 +334,7 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
     step,
     center,
     seeds,
+    origins,
     material,
     matter,
     point,

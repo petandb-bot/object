@@ -1,3 +1,4 @@
+import { depthSampler } from '../analysis/depth'
 import { clamp } from '../analysis/features'
 import { variation } from '../analysis/random'
 import type { Region, RegionLink, RegionMap } from '../analysis/regions'
@@ -20,6 +21,9 @@ const surveys = new WeakMap<RegionMap, ReturnType<typeof survey>>()
 const pairKey = (a: number, b: number, count: number) => Math.min(a, b) * count + Math.max(a, b)
 
 function survey(map: RegionMap) {
+  const photo = map.photo
+  const horizontal = photo && depthSampler(photo.width, photo.height, photo.slopeX)
+  const vertical = photo && depthSampler(photo.width, photo.height, photo.slopeY)
   const nodes: RegionWeight[] = map.regions.map((region) => {
     let gx = 0,
       gy = 0,
@@ -32,8 +36,10 @@ function survey(map: RegionMap) {
       const north = y ? i - map.width : i
       const south = y + 1 < map.height ? i + map.width : i
       const importance = 0.3 + map.edge[i] + map.voidness[i] * 0.36
-      gx += (map.depth[east] - map.depth[west]) * importance
-      gy += (map.depth[north] - map.depth[south]) * importance
+      const u = (x + 0.5) / map.width,
+        v = (y + 0.5) / map.height
+      gx += (horizontal ? horizontal(u, v) * 1.9 : map.depth[east] - map.depth[west]) * importance
+      gy += (vertical ? -vertical(u, v) * 1.9 : map.depth[north] - map.depth[south]) * importance
       sum += importance
     }
     return {
@@ -44,8 +50,10 @@ function survey(map: RegionMap) {
   })
   const links = new Map<number, Relation>()
   for (const edge of map.links) {
+    const occlusion = edge.occlusion?.confidence ?? 0
     const interval = clamp(
-      edge.depthGap * 0.64 +
+      occlusion * 0.22 +
+        edge.depthGap * 0.64 +
         edge.boundary * 0.18 +
         edge.colorGap * 0.13 +
         Math.min(1, edge.distance * 3) * 0.18,
@@ -54,7 +62,8 @@ function survey(map: RegionMap) {
       edge.affinity * 0.75 +
         Math.min(0.22, edge.shared * 0.011) +
         edge.alignment * 0.12 -
-        interval * 0.12,
+        interval * 0.12 -
+        occlusion * 0.25,
     )
     links.set(pairKey(edge.a, edge.b, nodes.length), { edge, cohesion, interval })
   }
@@ -107,9 +116,12 @@ export function intervalOffset(
   const ratio = clamp(graph.nodes[region.id].weight / Math.max(0.01, graph.nodes[origin.id].weight))
   const force = spread * spatialMatter[material].spread * room * (0.58 + 0.38 * (1 - ratio))
   const shear = (cue - 0.5) * spread * (0.32 + 0.28 * settings.complexity)
+  const hidden = contact?.edge.occlusion
+  const setback = hidden ? (hidden.near === region.id ? 1 : -1) * hidden.confidence * 0.27 : 0
   return [
     (dx * force - dy * shear) / length,
     (dy * force + dx * shear) / length,
-    spread * ((region.depth - origin.depth) * (0.57 + settings.memory * 0.39) + (cue - 0.5) * 0.38),
+    spread *
+      ((region.depth - origin.depth) * (0.57 + settings.memory * 0.39) + (cue - 0.5) * 0.38 + setback),
   ]
 }

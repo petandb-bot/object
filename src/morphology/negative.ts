@@ -3,7 +3,7 @@ import { spatialMatter } from '../spatial/layout'
 import { profiles } from './behavior'
 import { pockets, pocketCut, type Composition } from './composition'
 import { extrudeMask, maskDistance } from './masks'
-import { accretion, carving, folding, solid } from './operators'
+import { carving, folding, solid } from './operators'
 import { fallbackPocket, type Plan } from './plan'
 import type { Vec } from '../engines/types'
 
@@ -24,20 +24,27 @@ export function negative(c: Composition): Plan {
     ]
     const thickness = (0.31 + s.mass * 0.63 + (i === 0 ? 0.14 : 0)) * profile.thickness
     if (!p.cells)
-      return solid({
+      return c.register(
+        solid({
+          center,
+          radii: [p.radii[0] * 1.3 + 0.1, p.radii[1] * 1.24 + 0.1, thickness],
+          direction: p.direction + c.bias,
+          exponent: profile.exponent,
+        }),
+        c.map.regions[p.region],
+        p.center,
         center,
-        radii: [p.radii[0] * 1.3 + 0.1, p.radii[1] * 1.24 + 0.1, thickness],
-        direction: p.direction + c.bias,
-        exponent: profile.exponent,
-      })
+        1,
+      )
     const mask = maskDistance(c.map, `void:${p.cells[0]}`, p.cells, c.width, c.height)
-    return extrudeMask(mask, {
+    const angle = c.bias * 0.31
+    const field = extrudeMask(mask, {
       origin: p.center,
       center,
       scale: 1.04,
       offset: 0.05 + s.mass * 0.1,
       bevel: Math.min(thickness * 0.35, profile.bevel),
-      angle: c.bias * 0.31,
+      angle,
       section(x, y, d) {
         const relief = c.depthAt(x, y)
         const angle = x * Math.cos(p.direction) + y * Math.sin(p.direction)
@@ -48,37 +55,31 @@ export function negative(c: Composition): Plan {
         ]
       },
     })
+    return c.register(field, c.map.regions[p.region], p.center, center, 1.04, angle)
   })
   const shelter = selected[0]
   const cuts = selected.slice(0, 1 + Math.floor(s.complexity * 2)).map((p, i) => {
     const opening: Vec = [
       p.center[0] + Math.cos(p.direction) * p.radii[0] * 0.23,
       p.center[1] + Math.sin(p.direction) * p.radii[0] * 0.23,
-      i === 0 ? 0.1 : -0.27,
+      i === 0 ? 0.1 + p.center[2] * (p.occlusion ?? 0) * 0.48 : -0.27,
     ]
-    const through = i === 0 && (s.complexity > 0.42 || p.score > 2.8)
-    const depth = through ? 0.78 + s.mass * 0.8 : 0.35 + s.mass * 0.35
+    const hidden = p.occlusion ?? 0
+    const through = i === 0 && (s.complexity > 0.54 || p.score > 2.8) && hidden < 0.38
+    const depth = through ? 0.78 + s.mass * 0.8 : 0.3 + s.mass * 0.35 + hidden * 0.19
     return (
       maskedOpening(c, p, opening, (0.24 + s.complexity * 0.17) * spatialMatter[kind].opening, depth) ??
       pocketCut({ ...p, center: opening }, 0.34 + s.complexity * 0.16, opening[2], depth)
     )
   })
+  const bend = 0.11 + profile.fold * 0.42
   return {
     field: carving(
-      folding(
-        accretion(fields, profile.seam + s.cohesion * 0.24),
-        0.11 + profile.fold * 0.42,
-        shelter.direction,
-      ),
+      folding(c.join(fields, profile.seam + s.cohesion * 0.24), bend, shelter.direction),
       cuts,
     ),
     behavior: kind,
-    paint: c.paint(
-      kind,
-      selected.map((p) => p.region),
-      0.47,
-      cuts[0],
-    ),
+    paint: folding(c.paint(kind, [], 0.47, cuts[0], false, fields), bend, shelter.direction),
     parts: [],
     half: [4.0, 4.0, 2.65],
   }

@@ -2,7 +2,7 @@ import { attachment, span } from '../spatial/geometry'
 import { spatialMatter } from '../spatial/layout'
 import { profiles } from './behavior'
 import { delamination, pockets, pocketCut, type Composition } from './composition'
-import { accretion, bridging, carving, solid, suspension } from './operators'
+import { bridging, carving, solid, suspension } from './operators'
 import type { Plan } from './plan'
 import { PartBuilder, surfaceNets } from './surface'
 import type { Behavior } from './types'
@@ -87,7 +87,7 @@ export function aggregate(c: Composition): Plan {
           right,
           (1 - tension) * 0.49 + (join.relation?.interval ?? 0) * 0.32 + c.bias * 0.36,
           0.45 + s.cohesion * 0.8,
-          c.paint('skin', [members[join.a].id, members[join.b].id], 0.72),
+          c.paint('skin', [], 0.72, undefined, false, [masses[join.a], masses[join.b]]),
           tension,
         ),
       )
@@ -98,7 +98,7 @@ export function aggregate(c: Composition): Plan {
         parts.push(
           surfaceNets(
             local,
-            c.paint(support, [region.id], 0.09),
+            c.paint(support, [], 0.09, undefined, false, [local]),
             c.compact ? 25 : 34,
             support,
             [4.1, 4.1, 2.6],
@@ -128,7 +128,7 @@ export function aggregate(c: Composition): Plan {
     parts.push(
       surfaceNets(
         hardCore,
-        c.paint('alloy', [secondary.id], 0.08),
+        c.paint('alloy', [], 0.08, undefined, false, [hardCore]),
         c.compact ? 25 : 34,
         'alloy',
         [4.5, 4.5, 2.7],
@@ -140,7 +140,7 @@ export function aggregate(c: Composition): Plan {
     .slice(0, Math.floor(s.complexity * 3 + rng()))
     .map((p) => pocketCut(p, 0.34 + s.complexity * 0.32, 0.48, 1.23))
   const seam = profile.morphology.seam + s.cohesion * (axial ? 0.1 : separated ? 0.13 : 0.29)
-  const field = carving(accretion(masses, seam), cuts)
+  const field = carving(c.join(masses, seam), cuts)
   if (kind === 'chalk' && s.complexity > 0.56 && cuts.length && members.length > 1) {
     const edge = pockets(c)[0]
     const dust = new PartBuilder()
@@ -157,12 +157,7 @@ export function aggregate(c: Composition): Plan {
   return {
     field,
     behavior: kind,
-    paint: c.paint(
-      kind,
-      members.slice(0, 2).map((r) => r.id),
-      0.84,
-      cuts[0],
-    ),
+    paint: c.paint(kind, [], 0.84, cuts[0], false, masses),
     parts,
     half: [4.5, 4.5, 3.05],
   }

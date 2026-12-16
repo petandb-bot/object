@@ -1,5 +1,5 @@
 import type { Features } from '../analysis/features'
-import type { AnalysisPreview, Request, Response, SculptureSettings } from './protocol'
+import type { AnalysisPreview, PhotoDepthInput, Request, Response, SculptureSettings } from './protocol'
 import type { FormData } from './types'
 
 interface Job {
@@ -10,7 +10,7 @@ interface Job {
 
 export class MorphologyClient {
   private worker?: Worker
-  private input?: { features: Features; compact: boolean }
+  private input?: { features: Features; compact: boolean; photo?: PhotoDepthInput }
   private revision = 0
   private nextId = 0
   private waiting?: Job
@@ -55,12 +55,12 @@ export class MorphologyClient {
     this.update(undefined)
   }
 
-  analyze(features: Features, compact: boolean) {
-    this.input = { features, compact }
+  analyze(features: Features, compact: boolean, photo?: PhotoDepthInput) {
+    this.input = { features, compact, photo }
     this.waiting?.resolve(undefined)
     this.waiting = undefined
     this.update(undefined)
-    const request: Request = { type: 'analysis', revision: ++this.revision, features, compact }
+    const request: Request = { type: 'analysis', revision: ++this.revision, features, compact, photo }
     const worker = this.worker ?? this.start()
     try {
       worker.postMessage(request)
@@ -77,7 +77,7 @@ export class MorphologyClient {
   generate(settings: SculptureSettings) {
     if (!this.worker && this.input) {
       try {
-        this.analyze(this.input.features, this.input.compact)
+        this.analyze(this.input.features, this.input.compact, this.input.photo)
       } catch (error) {
         return Promise.reject(error)
       }

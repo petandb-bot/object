@@ -2,7 +2,7 @@ import { clamp } from '../analysis/features'
 import { maskedOpening, span } from '../spatial/geometry'
 import { profiles } from './behavior'
 import { delamination, pockets, pocketCut, type Composition } from './composition'
-import { accretion, bridging, carving, solid } from './operators'
+import { bridging, carving, solid } from './operators'
 import { fallbackPocket, type Plan } from './plan'
 import { surfaceNets } from './surface'
 import type { Vec } from '../engines/types'
@@ -15,7 +15,7 @@ export function reverse(c: Composition): Plan {
   const main = image[0]
   const slabs = image.map((region) => {
     const body = c.body(region, kind, 1, 0.04 + s.mass * 0.29)
-    body.center[2] = 0.36 + body.center[2] * 0.27
+    body.center[2] = 0.36 + body.center[2] * (c.map.photo ? 0.51 : 0.27)
     return body
   })
   const face = image.map((region, i) => c.contour(region, slabs[i], kind, 1, i === 0 ? 0.06 : 0))
@@ -81,7 +81,7 @@ export function reverse(c: Composition): Plan {
       rim,
       -0.52 - Math.abs(c.bias),
       0.85 + s.complexity * 0.44,
-      c.paint('skin', [main.id], 0.14, cuts[0]),
+      c.paint('skin', [main.id], 0.14, cuts[0], false, face),
       profile.morphology.tension,
     ),
   )
@@ -109,15 +109,10 @@ export function reverse(c: Composition): Plan {
     )
   }
   const field = carving(
-    accretion([...face, spine, ...supports], profile.morphology.seam + s.cohesion * 0.17),
+    c.join([...face, spine, ...supports], profile.morphology.seam + s.cohesion * 0.17),
     cuts,
   )
-  const source = c.paint(
-    kind,
-    image.map((r) => r.id),
-    1,
-    cuts[0],
-  )
+  const source = c.paint(kind, [], 1, cuts[0], false, face)
   return {
     field,
     behavior: kind,
