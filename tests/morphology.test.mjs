@@ -220,3 +220,26 @@ test('Negative samples a one-cell wall between Compact grid planes without infla
     assert(form.volume > 0 && form.volume < 0.24)
   }
 })
+
+test('the seeded area of wear follows an actual photo boundary and leaves quiet space', async () => {
+  const { boundaryFocus } = await server.ssrLoadModule('/src/spatial/focus.ts')
+  const map = decompose(features(buildings))
+  const region = map.regions.find((r) => r.role === 'Primary mass')
+  const cells = new Set()
+  for (const seed of [0, 1, 2, 3, 42, 639202]) {
+    const focus = boundaryFocus(map, region, 4.7, 3.76, seed, 0.55)
+    assert(region.boundary.includes(focus.cell))
+    assert.equal(focus.at(focus.x, focus.y), 1)
+    assert(
+      region.cells.some(
+        (i) =>
+          focus.at(
+            (((i % map.width) + 0.5) / map.width - 0.5) * 4.7,
+            (0.5 - (Math.floor(i / map.width) + 0.5) / map.height) * 3.76,
+          ) === 0,
+      ),
+    )
+    cells.add(focus.cell)
+  }
+  assert(cells.size > 1)
+})
