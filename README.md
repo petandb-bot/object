@@ -91,9 +91,15 @@ Regional and Formation engines use a detailed depth field alongside the smaller 
 
 Open **Region analysis** in Studio settings to see the depth map and region diagram. The [review notes](docs/photographic-review.md) describe the matched builds, photographs, and worker measurements.
 
+## Aesthetic Refinement
+
+A seeded area along a photographic boundary concentrates folds, wear and changes in thickness. Other surfaces can stay quiet. Negative can sample a narrow supporting wall between grid planes. Formation uses uneven deposits, connected erosion, compressed contacts and openings in the shell. The original photo region supplies pigment at exposed sections and inside inclusions. The same controls and resolution budgets apply.
+
+[Phase 4.1 baseline](https://github.com/petandb-bot/object/tree/stable-photographic-intelligence) · [Phase 5 comparison](docs/aesthetic-review.md)
+
 ### Review build
 
-Download **object-photographic-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
+Download **object-aesthetic-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
 
 To regenerate the browser captures, start `npm run preview` after building. Install Playwright with `npm install --no-save --package-lock=false playwright` and `npx playwright install chromium`. The capture script takes the app URL, an output directory, and at least two local photos. It always includes the bundled sandstone sample.
 
