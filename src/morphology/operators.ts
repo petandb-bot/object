@@ -45,10 +45,15 @@ export function carving(field: Field, cuts: Field[]): Field {
   }
 }
 
-export function folding(field: Field, amount: number, direction: number): Field {
+export function folding<T>(
+  field: (x: number, y: number, z: number) => T,
+  amount: number,
+  direction: number,
+) {
   const cos = Math.cos(direction),
     sin = Math.sin(direction)
-  return (x, y, z) => field(x, y, z - amount * Math.sin((x * cos + y * sin) * 1.55))
+  return (x: number, y: number, z: number) =>
+    field(x, y, z - amount * Math.sin((x * cos + y * sin) * 1.55))
 }
 
 export function bridging(from: Vec, to: Vec, radius: number): Field {

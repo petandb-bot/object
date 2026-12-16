@@ -1,6 +1,6 @@
 import { clamp } from '../analysis/features'
+import { sourceSample } from '../analysis/provenance'
 import { mix, variation } from '../analysis/random'
-import { regionCell } from '../analysis/regions'
 import type { Vec } from '../engines/types'
 import { profiles } from '../morphology/behavior'
 import { delamination, growth } from '../morphology/composition'
@@ -67,17 +67,22 @@ function paint(
   const material = profiles[role].memory
   return (x, y, z) => {
     const i = provenance(f, state, x, y, z)
-    const seed = f.seeds[(state.owner[i] || 1) - 1]
+    const owner = (state.owner[i] || 1) - 1
+    const seed = f.seeds[owner]
+    const origin = f.origins[owner]
     const age = state.birth[i] / maxIterations
     const wear = clamp(state.erosion[i] * 0.11)
     const contact = clamp(state.contact[i] * 0.12)
-    const u = clamp(seed.uv[0] + ((x - seed.point[0]) / f.width) * 0.79)
-    const v = clamp(seed.uv[1] - ((y - seed.point[1]) / f.height) * 0.79)
-    const sample = regionCell(f.map, u, v)
-    const inside = f.map.labels[sample] === seed.region
-    const source = inside ? sample : regionCell(f.map, ...seed.uv)
+    const dx = x - seed.point[0],
+      dy = y - seed.point[1]
+    const along = dx * seed.axis[0] + dy * seed.axis[1]
+    const across = dy * seed.axis[0] - dx * seed.axis[1]
+    const u = origin.uv[0] + ((along * origin.axis[0] - across * origin.axis[1]) / f.width) * 0.79
+    const v = origin.uv[1] - ((along * origin.axis[1] + across * origin.axis[0]) / f.height) * 0.79
+    const sample = sourceSample(f.map, seed.region, u, v)
+    const tone = f.map.regions[seed.region].color
     const facing = clamp(0.64 + (z - seed.point[2]) * 0.83)
-    const inherited = s.memory * seed.memory * (inside ? 1 : 0.18)
+    const inherited = sample.retained ? s.memory * seed.memory : 0
     const exposure = buried
       ? 0
       : inherited * facing * clamp(0.75 - age * 0.7 + wear * 0.92) * material.trace
@@ -85,13 +90,14 @@ function paint(
     const band = state.birth[i] >= 15 ? 0.85 : state.birth[i] >= 7 ? 0.95 : 1.04
     const solid = (0.69 + young * 0.13 + (state.density[i] || 150) / 1500) * band
     const pigment = clamp(s.memory * material.pigment * (0.39 + wear * 0.62 + Number(buried) * 0.7))
-    const channel = (k: number) => mix(tint[k] * solid, f.map.color[source * 3 + k], pigment)
+    const channel = (k: number) =>
+      mix(tint[k] * solid, sample.retained ? f.map.color[sample.cell * 3 + k] : tone[k], pigment)
     return [
       channel(0),
       channel(1),
       channel(2),
-      u,
-      1 - v,
+      sample.u,
+      1 - sample.v,
       exposure,
       wear,
       clamp(0.22 + young * 0.46 + contact * 0.22),

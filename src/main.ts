@@ -1,6 +1,7 @@
 import './style.css'
 import { initMobileLayout } from './mobile-layout'
 import type { Texture } from 'three'
+import type { DepthRaster } from './analysis/depth'
 import { approximateDepth, extractFeatures, resampleDepth, type Features, type PixelData } from './analysis/features'
 import { decodeImage, fitSize, pixels } from './analysis/images'
 import type { Backend, DepthMessage, DepthRequest } from './analysis/protocol'
@@ -13,7 +14,7 @@ import { Studio, type Background } from './rendering/studio'
 import { defaultLighting, lightingFor, type LightingState } from './rendering/lighting'
 import { assemble } from './morphology/assembly'
 import { MorphologyClient } from './morphology/client'
-import { drawAnalysis } from './morphology/preview'
+import { drawAnalysis, drawDepth } from './morphology/preview'
 import { experimental, morphSettings } from './morphology/registry'
 import { formations, formationSettings, isFormation } from './formation/registry'
 import type { AnalysisPreview } from './morphology/protocol'
@@ -45,6 +46,7 @@ const hint: Record<Parameter, string> = {
 }
 interface Source {
   grid: PixelData
+  guide: PixelData
   texture?: Texture
   input?: PixelData
   ratio: number
@@ -185,7 +187,7 @@ element('light-reset').addEventListener('click', () => {
   changeLight()
 })
 analysisDetails.addEventListener('toggle', () => {
-  if(analysisDetails.open && analysis)drawAnalysis(element<HTMLCanvasElement>('analysis-map'),analysis)
+  if (analysisDetails.open && analysis) drawDiagnostics(analysis)
 })
 function updateLighting(selection: Design) {
   const formed = isFormation(selection.engine)
@@ -229,16 +231,21 @@ formationEngine.addEventListener('change', () => selectEngine(formationEngine.va
 const morphologyLabels: Record<Parameter, string> = {
   depth:'Mass', integrity:'Memory', density:'Cohesion', structure:'Complexity',
 }
+function drawDiagnostics(preview: AnalysisPreview) {
+  drawAnalysis(element<HTMLCanvasElement>('analysis-map'), preview)
+  if (preview.depth) drawDepth(element<HTMLCanvasElement>('analysis-depth'), preview.depth)
+}
 function showAnalysis(preview: AnalysisPreview | undefined) {
   analysis = preview
   const canvas = element<HTMLCanvasElement>('analysis-map')
   const data = element('analysis-data')
   canvas.hidden = !preview
+  element('analysis-depth').hidden = !preview?.depth
   if (!preview) {
     data.textContent = 'Waiting for region analysis.'
     return
   }
-  if(analysisDetails.open) drawAnalysis(canvas,preview)
+  if (analysisDetails.open) drawDiagnostics(preview)
   data.textContent = `${preview.regions.length} regions · ${preview.links.length} links · ${Math.round(preview.analysisMs)} ms`
   if(design.engine==='sediment')queueSculpture()
 }
@@ -426,13 +433,13 @@ async function renderSculpture(current: number) {
   }
 }
 
-function installDepth(depth: Float32Array, title: string, fit: boolean) {
+function installDepth(depth: Float32Array, title: string, fit: boolean, raster?: DepthRaster) {
   if (!source) return
   prepared = {features: extractFeatures(source.grid, depth, source.ratio), texture: source.texture}
   formCache = undefined
   try {
     morphology ??= new MorphologyClient(showAnalysis)
-    morphology.analyze(prepared.features,compactDevice)
+    morphology.analyze(prepared.features, compactDevice, raster && { guide: source.guide, raster })
   } catch {
     showAnalysis(undefined)
   }
@@ -447,10 +454,12 @@ function setSource(image: HTMLImageElement, name: string) {
   const ratio = width / height
   const [gw, gh] = fitSize(ratio, gridSize)
   const grid = pixels(image, Math.max(8, gw), Math.max(8, gh))
+  const [aw, ah] = fitSize(ratio, compactDevice ? 224 : 320)
+  const guide = pixels(image, aw, ah)
   const limits = studio?.textureLimits
   const texture = limits && photograph(image, Math.min(limits.size, compactDevice ? 2048 : 3072), limits.anisotropy)
   if (source?.texture !== renderedTexture) source?.texture?.dispose()
-  source = {grid, ratio, width, height, name, texture}
+  source = {grid, guide, ratio, width, height, name, texture}
   const thumb = document.createElement('canvas')
   const [tw, th] = fitSize(ratio, 160)
   thumb.width = tw
@@ -479,7 +488,8 @@ async function openSample() {
     setSource(image, 'Sandstone mesa')
     const map = await decodeImage(sampleDepthURL)
     if (id !== ticket || !source) return
-    installDepth(imageDepth(map, source.grid), 'Bundled sample', true)
+    const raster = { width: source.guide.width, height: source.guide.height, depth: imageDepth(map, source.guide) }
+    installDepth(imageDepth(map, source.grid), 'Bundled sample', true, raster)
     status(studio ? 'Precomputed AI depth · Sample' : 'WebGL 2 is unavailable.', studio ? '' : 'error')
   } catch (error) {
     if (id !== ticket) return
@@ -549,8 +559,11 @@ function requestDepth(id: number) {
           return
         }
         try {
-          const depth = resampleDepth(data.depth, data.width, data.height, source.grid.width, source.grid.height)
-          installDepth(depth, `AI depth · ${device}`, true)
+          // Classic tools keep the original pipeline's interpolation through the input size.
+          const input = source.input ?? source.guide
+          const aligned = resampleDepth(data.depth, data.width, data.height, input.width, input.height)
+          const depth = resampleDepth(aligned, input.width, input.height, source.grid.width, source.grid.height)
+          installDepth(depth, `AI depth · ${device}`, true, {width: data.width, height: data.height, depth: data.depth})
           activity()
           status(`AI depth ready · ${device}`)
         } catch (error) {
@@ -595,7 +608,10 @@ depthFile.addEventListener('change', async () => {
     if (id !== ticket) return
     const ratio = image.naturalWidth / image.naturalHeight
     if (Math.abs(ratio / original.ratio - 1) > .025) throw new Error('The depth map must match the source aspect ratio.')
-    installDepth(imageDepth(image, original.grid), 'Imported depth map', true)
+    const { width, height } = original.guide
+    installDepth(imageDepth(image, original.grid), 'Imported depth map', true, {
+      width, height, depth: imageDepth(image, original.guide),
+    })
     activity()
     status('Imported depth map · White is near')
     retryButton.hidden = true

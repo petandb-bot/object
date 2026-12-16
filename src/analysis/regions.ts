@@ -1,3 +1,4 @@
+import { depthSampler, type DepthField } from './depth'
 import { clamp, type Features } from './features'
 
 export type RegionRole =
@@ -29,6 +30,7 @@ export interface Region {
   compactness: number
   importance: number
   voidness: number
+  prominence?: number
   role: RegionRole
 }
 
@@ -42,6 +44,7 @@ export interface RegionLink {
   colorGap: number
   alignment: number
   affinity: number
+  occlusion?: { near: number; confidence: number }
 }
 
 export interface RegionMap {
@@ -56,6 +59,8 @@ export interface RegionMap {
   edge: Float32Array
   texture: Float32Array
   voidness: Float32Array
+  photo?: DepthField
+  occlusion?: Float32Array
 }
 
 export function regionCell(map: Pick<RegionMap, 'width' | 'height'>, u: number, v: number) {
@@ -96,12 +101,48 @@ function reduceChannels(f: Features, width: number, height: number) {
   return { depth, color, edge, contrast, texture, gradient }
 }
 
-export function decompose(f: Features, limit = 68): RegionMap {
+export function decompose(f: Features, limit = 68, photo?: DepthField): RegionMap {
   const scale = Math.min(1, limit / Math.max(f.width, f.height))
   const width = Math.max(4, Math.round(f.width * scale))
   const height = Math.max(4, Math.round(f.height * scale))
   const count = width * height
   const { depth, color, edge, contrast, texture, gradient } = reduceChannels(f, width, height)
+  const occlusion = photo && new Float32Array(count)
+  const barrier = photo && new Float32Array(count)
+  const prominence = photo && new Float32Array(count)
+  if (photo && barrier && occlusion && prominence) {
+    const fine = depthSampler(photo.width, photo.height, photo.depth)
+    const broad = depthSampler(photo.width, photo.height, photo.global)
+    const edge = depthSampler(photo.width, photo.height, photo.boundary)
+    const hidden = depthSampler(photo.width, photo.height, photo.occluded)
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x,
+          u = (x + 0.5) / width,
+          v = (y + 0.5) / height
+        const value = fine(u, v)
+        let group = value * 2,
+          n = 2
+        let strongest = 0,
+          behind = 0
+        for (const dy of [-0.34, 0, 0.34])
+          for (const dx of [-0.34, 0, 0.34]) {
+            const a = u + dx / width,
+              b = v + dy / height
+            const neighbor = fine(a, b)
+            if (Math.abs(neighbor - value) < 0.12) {
+              group += neighbor
+              n++
+            }
+            strongest = Math.max(strongest, edge(a, b))
+            behind = Math.max(behind, hidden(a, b))
+          }
+        depth[i] = group / n
+        barrier[i] = strongest
+        occlusion[i] = behind
+        prominence[i] = clamp((value - broad(u, v)) * 1.4 + (value - 0.28) * 0.62)
+      }
+  }
   const voidness = new Float32Array(count)
   const curvature = new Float32Array(count)
   const depthAt = (x: number, y: number) =>
@@ -122,16 +163,25 @@ export function decompose(f: Features, limit = 68): RegionMap {
       const gap = Math.max(Math.min(wall(1, 0), wall(-1, 0)), Math.min(wall(0, 1), wall(0, -1)))
       const ring = (depthAt(x - 3, y) + depthAt(x + 3, y) + depthAt(x, y - 3) + depthAt(x, y + 3)) / 4
       curvature[i] = clamp(Math.abs(ring - d) * 3)
-      voidness[i] = clamp(gap * 2.9 + Math.max(0, ring - d) * 1.45 + (1 - d) * gradient[i] * 0.3)
+      voidness[i] = clamp(
+        gap * 2.9 +
+          Math.max(0, ring - d) * 1.45 +
+          (1 - d) * gradient[i] * 0.3 +
+          (occlusion?.[i] ?? 0) * 0.34,
+      )
     }
 
-  const contacts: { a: number; b: number; cost: number }[] = []
-  const add = (a: number, b: number) =>
+  const contacts: { a: number; b: number; cost: number; discontinuity: number }[] = []
+  const add = (a: number, b: number) => {
+    const step = Math.abs(depth[a] - depth[b])
+    const discontinuity = clamp((step - 0.05) * 5) * Math.max(barrier?.[a] ?? 0, barrier?.[b] ?? 0)
     contacts.push({
       a,
       b,
+      discontinuity,
       cost:
-        Math.abs(depth[a] - depth[b]) * 2.4 +
+        step * 2.4 +
+        discontinuity * 0.58 +
         Math.hypot(
           color[a * 3] - color[b * 3],
           color[a * 3 + 1] - color[b * 3 + 1],
@@ -142,6 +192,7 @@ export function decompose(f: Features, limit = 68): RegionMap {
         (edge[a] + edge[b]) * 0.1 +
         Math.abs(voidness[a] - voidness[b]) * 0.21,
     })
+  }
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
       const i = y * width + x
@@ -165,7 +216,7 @@ export function decompose(f: Features, limit = 68): RegionMap {
     size[a] += size[b]
     interior[a] = Math.max(interior[a], interior[b], cost)
   }
-  for (const { a, b, cost } of contacts) {
+  for (const { a, b, cost, discontinuity } of contacts) {
     const left = root(a),
       right = root(b)
     if (left === right || size[left] + size[right] > count * 0.34) continue
@@ -180,10 +231,15 @@ export function decompose(f: Features, limit = 68): RegionMap {
       merge(left, right, cost)
   }
   const small = Math.max(5, Math.round(count * 0.01))
-  for (const { a, b, cost } of contacts) {
+  for (const { a, b, cost, discontinuity } of contacts) {
     const left = root(a),
       right = root(b)
-    if (left !== right && Math.min(size[left], size[right]) < small) merge(left, right, cost)
+    if (
+      left !== right &&
+      Math.min(size[left], size[right]) < small &&
+      (discontinuity < 0.31 || Math.min(size[left], size[right]) < 3)
+    )
+      merge(left, right, cost)
   }
 
   const labels = new Uint16Array(count)
@@ -201,17 +257,23 @@ export function decompose(f: Features, limit = 68): RegionMap {
   }
 
   const boundaries = Array.from({ length: cells.length }, () => new Set<number>())
-  const joins = new Map<number, { shared: number; barrier: number }>()
-  for (const { a, b, cost } of contacts) {
+  const joins = new Map<
+    number,
+    { shared: number; barrier: number; forward: number; backward: number }
+  >()
+  for (const { a, b, cost, discontinuity } of contacts) {
     const left = labels[a],
       right = labels[b]
     if (left === right) continue
     boundaries[left].add(a)
     boundaries[right].add(b)
     const key = Math.min(left, right) * cells.length + Math.max(left, right)
-    const join = joins.get(key) ?? { shared: 0, barrier: 0 }
+    const join = joins.get(key) ?? { shared: 0, barrier: 0, forward: 0, backward: 0 }
     join.shared++
     join.barrier += cost
+    const near = depth[a] > depth[b] ? left : right
+    if (near === Math.min(left, right)) join.forward += discontinuity
+    else join.backward += discontinuity
     joins.set(key, join)
   }
 
@@ -229,7 +291,8 @@ export function decompose(f: Features, limit = 68): RegionMap {
       e = 0,
       c = 0,
       curve = 0,
-      space = 0
+      space = 0,
+      foreground = 0
     let tx = 0,
       ty = 0
     const bounds: Region['bounds'] = [1, 1, 0, 0]
@@ -263,6 +326,7 @@ export function decompose(f: Features, limit = 68): RegionMap {
       tex += texture[i]
       curve += curvature[i]
       space += voidness[i]
+      foreground += prominence?.[i] ?? 0
       if (x === 0 || y === 0 || x === width - 1 || y === height - 1) boundaries[id].add(i)
     }
     const n = members.length
@@ -313,6 +377,7 @@ export function decompose(f: Features, limit = 68): RegionMap {
       compactness: clamp((4 * Math.PI * n) / Math.max(1, perimeter * perimeter)),
       importance,
       voidness: cavity,
+      prominence: photo ? foreground / n : undefined,
       role,
     }
   })
@@ -344,7 +409,25 @@ export function decompose(f: Features, limit = 68): RegionMap {
           colorGap * 0.55 -
           boundary * 0.35,
       )
-      links.push({ a, b, distance, depthGap, colorGap, alignment, shared, boundary, affinity })
+      const confidence = join
+        ? clamp((Math.abs(join.forward - join.backward) / Math.max(3, shared)) * 2.4)
+        : 0
+      const occlusion =
+        confidence > 0.06 && join
+          ? { near: join.forward > join.backward ? a : b, confidence }
+          : undefined
+      links.push({
+        a,
+        b,
+        distance,
+        depthGap,
+        colorGap,
+        alignment,
+        shared,
+        boundary,
+        affinity,
+        occlusion,
+      })
     }
   return {
     width,
@@ -358,5 +441,7 @@ export function decompose(f: Features, limit = 68): RegionMap {
     edge,
     texture,
     voidness,
+    photo,
+    occlusion,
   }
 }

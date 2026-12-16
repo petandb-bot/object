@@ -101,7 +101,11 @@ export interface Extrusion {
   bevel: number
   offset: number
   angle?: number
-  section: (x: number, y: number, outline: number) => [midpoint: number, halfThickness: number]
+  section: (
+    x: number,
+    y: number,
+    outline: number,
+  ) => [midpoint: number, halfThickness: number, trim?: number]
 }
 
 export function extrudeMask(mask: MaskDistance, options: Extrusion): Field {
@@ -115,9 +119,10 @@ export function extrudeMask(mask: MaskDistance, options: Extrusion): Field {
       sourceY = origin[1] + dy * cos - dx * sin
     const outline = mask.sample(sourceX, sourceY) * scale - offset
     if (outline > 0.84) return outline
-    const [mid, thickness] = section(sourceX, sourceY, outline)
+    const [mid, thickness, trim = 0] = section(sourceX, sourceY, outline)
+    const refined = outline + trim
     const cap = Math.abs(z - center[2] - mid) - Math.max(0.035, thickness)
-    const corner = Math.hypot(Math.max(outline + bevel, 0), Math.max(cap + bevel, 0))
-    return Math.min(Math.max(outline + bevel, cap + bevel), 0) + corner - bevel
+    const corner = Math.hypot(Math.max(refined + bevel, 0), Math.max(cap + bevel, 0))
+    return Math.min(Math.max(refined + bevel, cap + bevel), 0) + corner - bevel
   }
 }

@@ -29,3 +29,18 @@ export function drawAnalysis(canvas: HTMLCanvasElement, preview: AnalysisPreview
   for (const { centroid } of regions)
     ctx.fillRect(centroid[0] * canvas.width - 1.5, centroid[1] * canvas.height - 1.5, 3, 3)
 }
+
+export function drawDepth(canvas: HTMLCanvasElement, depth: NonNullable<AnalysisPreview['depth']>) {
+  canvas.width = depth.width
+  canvas.height = depth.height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const image = ctx.createImageData(depth.width, depth.height)
+  for (let i = 0; i < depth.values.length; i++) {
+    const j = i * 4,
+      value = depth.values[i]
+    image.data[j] = image.data[j + 1] = image.data[j + 2] = value
+    image.data[j + 3] = 255
+  }
+  ctx.putImageData(image, 0, 0)
+}

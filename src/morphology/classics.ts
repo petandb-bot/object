@@ -1,7 +1,7 @@
 import { span } from '../spatial/geometry'
 import { profiles } from './behavior'
 import { delamination, growth, pockets, pocketCut, type Composition } from './composition'
-import { accretion, bridging, carving, folding, solid, suspension } from './operators'
+import { bridging, carving, folding, solid, suspension } from './operators'
 import type { Plan } from './plan'
 
 export function castForm(c: Composition): Plan {
@@ -24,10 +24,11 @@ export function castForm(c: Composition): Plan {
     .slice(0, Math.floor(s.complexity * 3 + rng()))
     .map((p) => pocketCut(p, 0.51 + s.complexity * 0.23, -0.12, 1 + s.mass * 1.5))
   const contours = members.map((region, i) => c.contour(region, bodies[i], kind, 1.08))
+  const amount = 0.17 + s.mass * 0.14
   const field = carving(
     folding(
-      accretion([...contours, backing], profiles[kind].morphology.seam + s.cohesion * 0.29),
-      0.17 + s.mass * 0.14,
+      c.join([...contours, backing], profiles[kind].morphology.seam + s.cohesion * 0.29),
+      amount,
       first.direction,
     ),
     cuts,
@@ -35,12 +36,7 @@ export function castForm(c: Composition): Plan {
   return {
     field,
     behavior: kind,
-    paint: c.paint(
-      kind,
-      members.slice(0, 2).map((r) => r.id),
-      0.94,
-      cuts[0],
-    ),
+    paint: folding(c.paint(kind, [], 0.94, cuts[0], false, contours), amount, first.direction),
     parts: [],
     half: [4.5, 4.3, 3],
   }
@@ -85,22 +81,18 @@ export function effigyForm(c: Composition): Plan {
     .filter((p) => p.score > 0.24)
     .slice(0, amount)
     .map((p) => pocketCut(p, 0.72, -0.09, 1.1 + s.mass * 0.9))
+  const bend = 0.35 + Math.abs(c.bias) * 0.5
   return {
     field: carving(
       folding(
-        accretion(supports, profiles[kind].morphology.seam + s.cohesion * 0.22),
-        0.35 + Math.abs(c.bias) * 0.5,
+        c.join(supports, profiles[kind].morphology.seam + s.cohesion * 0.22),
+        bend,
         first.direction,
       ),
       cuts,
     ),
     behavior: kind,
-    paint: c.paint(
-      kind,
-      members.map((r) => r.id),
-      0.93,
-      cuts[0],
-    ),
+    paint: folding(c.paint(kind, [], 0.93, cuts[0], false, supports), bend, first.direction),
     parts,
     half: [4.6, 4.6, 3.1],
   }

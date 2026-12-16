@@ -57,9 +57,15 @@ async function infer(request: DepthRequest) {
       }
       if (id !== activeId) return
       send({id, type: 'progress', backend, phase: 'inference'})
-      const results = await model(input)
-      const result = Array.isArray(results) ? results[0] : results
-      const depth = Float32Array.from(result.predicted_depth.data as Float32Array)
+      const inputs = await model.processor([input])
+      const { predicted_depth: tensor } = await model.model(inputs)
+      const [batch, height, width] = tensor.dims
+      const [inputHeight, inputWidth] = inputs.pixel_values.dims.slice(-2)
+      if (tensor.dims.length !== 3 || batch !== 1 || width !== inputWidth || height !== inputHeight ||
+          !Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 2 ||
+          tensor.data.length !== width * height)
+        throw new Error('The AI depth tensor does not match the preprocessed image.')
+      const depth = Float32Array.from(tensor.data as Float32Array)
       send({id, type: 'result', backend, width, height, depth})
       return
     } catch (error) {

@@ -1,11 +1,13 @@
+import { depthSampler } from '../analysis/depth'
 import { clamp } from '../analysis/features'
+import { sourceProjection, sourceSample } from '../analysis/provenance'
 import { mix, random } from '../analysis/random'
 import { regionCell, type Region, type RegionMap } from '../analysis/regions'
 import type { Vec } from '../engines/types'
 import { intervalOffset, spatialSurvey } from '../spatial/layout'
 import { profiles } from './behavior'
 import { extrudeMask, maskDistance } from './masks'
-import { carving, solid } from './operators'
+import { accretion, carving, fusion, solid } from './operators'
 import { PartBuilder, type Paint } from './surface'
 import type { Behavior, Body, Field, MorphSettings } from './types'
 
@@ -18,23 +20,79 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
   const width = 4.7 * Math.min(1, Math.max(0.48, map.aspect))
   const height = 4.7 * Math.min(1, Math.max(0.48, 1 / map.aspect))
   const point = (u: number, v: number, z: number): Vec => [(u - 0.5) * width, (0.5 - v) * height, z]
-  function depthAt(x: number, y: number) {
-    const u = clamp((x / width + 0.5) * map.width - 0.5, 0, map.width - 1)
-    const v = clamp((0.5 - y / height) * map.height - 0.5, 0, map.height - 1)
-    const x0 = Math.floor(u),
-      y0 = Math.floor(v),
-      x1 = Math.min(x0 + 1, map.width - 1),
-      y1 = Math.min(y0 + 1, map.height - 1)
-    return mix(
-      mix(map.depth[y0 * map.width + x0], map.depth[y0 * map.width + x1], u - x0),
-      mix(map.depth[y1 * map.width + x0], map.depth[y1 * map.width + x1], u - x0),
-      v - y0,
-    )
+  const { photo } = map
+  const fineDepth = photo
+    ? depthSampler(photo.width, photo.height, photo.depth)
+    : depthSampler(map.width, map.height, map.depth)
+  const broad = photo && depthSampler(photo.width, photo.height, photo.global)
+  const curvature = photo && depthSampler(photo.width, photo.height, photo.curvature)
+  const depthAt = (x: number, y: number) => fineDepth(x / width + 0.5, 0.5 - y / height)
+  const preserve = {
+    cast: 1,
+    reverse: 0.93,
+    aggregate: 0.61,
+    negative: 0.7,
+    remains: 0.49,
+    effigy: 0.66,
+  }[settings.engine]
+  const patches = new Map<Field, { region: Region; project: ReturnType<typeof sourceProjection> }>()
+
+  function register(field: Field, region: Region, origin: Vec, center: Vec, scale: number, angle = 0) {
+    patches.set(field, {
+      region,
+      project: sourceProjection(origin, center, scale, width, height, angle),
+    })
+    return field
   }
-  const ranked = map.regions
-    .slice()
-    .sort((a, b) => b.importance * (0.43 + 0.88 * b.depth) - a.importance * (0.43 + 0.88 * a.depth))
-  const foreground = ranked.filter((r) => r.depth > 0.19 || r.role === 'Primary mass')
+
+  function join(fields: Field[], seam: number) {
+    const regions = fields.map((field) => patches.get(field)?.region)
+    const seams = regions.map((left) =>
+      regions.map((right) => {
+        const edge = left && right ? spatial.between(left.id, right.id)?.edge.occlusion : undefined
+        return seam * (1 - (edge?.confidence ?? 0) * 0.84)
+      }),
+    )
+    if (seams.every((row) => row.every((radius) => radius === seam))) return accretion(fields, seam)
+    return (x: number, y: number, z: number) => {
+      let value = fields[0](x, y, z),
+        closest = value,
+        owner = 0
+      for (let i = 1; i < fields.length; i++) {
+        const next = fields[i](x, y, z)
+        value = fusion(value, next, seams[owner][i])
+        if (next < closest) {
+          closest = next
+          owner = i
+        }
+      }
+      return value
+    }
+  }
+  const ranked = map.regions.slice().sort((a, b) => priority(b) - priority(a))
+  function priority(region: Region) {
+    return region.importance * (0.43 + 0.88 * region.depth + (region.prominence ?? 0) * preserve * 0.63)
+  }
+  const foreground = ranked.filter((r) => {
+    if (r.depth > 0.19 || r.role === 'Primary mass') return true
+    if (!photo || r.depth < 0.08 || r.area < 0.034 || r.area > 0.19) return false
+    const [left, top, right, bottom] = r.bounds
+    const borders =
+      Number(left < 1 / map.width) +
+      Number(right > 1 - 1 / map.width) +
+      Number(top < 1 / map.height) +
+      Number(bottom > 1 - 1 / map.height)
+    return (
+      borders < 2 &&
+      map.links.some(
+        (link) =>
+          link.occlusion &&
+          link.occlusion.confidence > 0.2 &&
+          (link.a === r.id || link.b === r.id) &&
+          link.occlusion.near !== r.id,
+      )
+    )
+  })
   const structural = foreground.length > 1 ? foreground : ranked
   const bias = (rng() - 0.5) * (0.45 + settings.complexity * 0.58)
   const worldDirection = (r: Region) =>
@@ -57,9 +115,14 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
       minor = Math.max(minor, Math.abs(y * cos - x * sin))
     }
     const depthRange = r.depthRange[1] - r.depthRange[0]
+    const perspective = broad ? (broad(...r.centroid) - 0.5) * preserve * 0.42 : 0
     const rz = (0.23 + thickness * 0.71) * (1 + depthRange * 0.75 + Math.sqrt(r.area) * 0.3)
     return {
-      center: point(r.centroid[0], r.centroid[1], (r.depth - 0.47) * (0.75 + settings.mass * 1.55)),
+      center: point(
+        r.centroid[0],
+        r.centroid[1],
+        (r.depth - 0.47) * (0.75 + settings.mass * 1.55) + perspective,
+      ),
       radii: [clamp(major * spread + 0.16, 0.29, 2.34), clamp(minor * spread + 0.14, 0.27, 1.9), rz],
       direction,
       exponent: profiles[role].morphology.exponent,
@@ -86,7 +149,11 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
     const origin = point(...region.centroid, 0)
     const cos = Math.cos(target.direction),
       sin = Math.sin(target.direction)
-    const depthStrength = 0.23 + settings.memory * 0.47
+    const memory = photo ? preserve * (0.32 + settings.memory * 0.68) : 0
+    const depthStrength = 0.23 + settings.memory * 0.47 + memory * 0.74
+    const taperSign = Math.sign(spatial.nodes[region.id].slope[0] || 1)
+    const depthRange = region.depthRange[1] - region.depthRange[0]
+    const collar = 0.11 + Math.min(0.22, depthRange * 0.62)
     const thickness = target.radii[2] * profile.thickness
     const {
       slope: [riseX, riseY],
@@ -100,7 +167,9 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
       offset: offset + 0.067,
       bevel: Math.min(profile.bevel, thickness * 0.45),
       section(x, y, d) {
-        const localDepth = depthAt(x, y) - region.depth
+        const relief = depthAt(x, y) - region.depth
+        const localDepth = photo ? clamp(relief, -collar - 0.09, collar + 0.09) : relief
+        const detail = curvature && d < 0.06 ? curvature(x / width + 0.5, 0.5 - y / height) * memory : 0
         const axis = (x - origin[0]) * cos + (y - origin[1]) * sin
         const cross = (y - origin[1]) * cos - (x - origin[0]) * sin
         const ripples = Math.sin(axis * 3.7 + phase)
@@ -108,15 +177,20 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
         const sag = profile.sag * Math.sin(axis * 1.75 + phase) * (1 + Math.abs(cross) * 0.3)
         const edgeFlow = clamp(-d / (0.32 + profile.bevel)) * profile.bevel * 0.47
         // Hard regions keep a crease. Softer profiles redistribute thickness towards their interior.
-        const taper = clamp(axis * (0.11 + emphasis * 0.13) * Math.sign(riseX || 1), -0.26, 0.26)
+        const taper = clamp(axis * (0.11 + emphasis * 0.13) * taperSign, -0.26, 0.26)
         const lean = (riseX * (x - origin[0]) + riseY * (y - origin[1])) * 0.68
         const half =
           thickness * (1 + 0.44 * localDepth + taper) + edgeFlow + 0.13 * profile.fold * ripples
-        return [localDepth * depthStrength + crease + sag + lean, half]
+        const trim =
+          photo && Math.abs(d) < 0.17
+            ? clamp((Math.abs(relief) - collar) * memory * 0.31, 0, 0.09) * (1 - Math.abs(d) / 0.17)
+            : 0
+        return [localDepth * depthStrength + crease + sag + lean - detail * 0.46, half, trim]
       },
     })
     const internal = profiles[role].internal
-    if (!internal.pores || settings.complexity < 0.19 || region.boundary.length < 6) return base
+    if (!internal.pores || settings.complexity < 0.19 || region.boundary.length < 6)
+      return register(base, region, origin, target.center, scale)
     const boundary = region.boundary
       .slice()
       .sort((a, b) => map.edge[b] + map.voidness[b] * 0.36 - map.edge[a] - map.voidness[a] * 0.36)
@@ -144,7 +218,7 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
         }),
       )
     }
-    return carving(base, cuts)
+    return register(carving(base, cuts), region, origin, target.center, scale)
   }
 
   function paint(
@@ -153,22 +227,42 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
     exposure = 0.9,
     layer?: Field,
     embedded = false,
+    supporting: Field[] = [],
   ): Paint {
+    const sourcePatches = supporting.flatMap((field) => {
+      const patch = patches.get(field)
+      return patch ? [{ field, ...patch }] : []
+    })
     const ids = new Set(regionIds)
     const target = regionIds.length ? map.regions[regionIds[0]] : undefined
     const profile = profiles[role]
     const tint = profile.optical.tint
     const memory = profile.memory
     return (x, y, z) => {
-      const depth = depthAt(x, y)
+      let owner: (typeof sourcePatches)[number] | undefined
+      let nearest = Infinity
+      for (const patch of sourcePatches) {
+        const distance = patch.field(x, y, z)
+        if (distance < nearest) {
+          nearest = distance
+          owner = patch
+        }
+      }
+      // Synthetic ribs and backing outside the support carry pigment without projecting the photo.
+      const supported = owner && nearest < 0.23
       const rough = Math.sin(y * 12 + z * 6 + materialPhase) * 0.5 + 0.5
       const wear = layer ? clamp(1 - Math.abs(layer(x, y, z)) / 0.18) : 0
-      const u = clamp(x / width + 0.5 + z * 0.035 * wear),
-        v = clamp(0.5 - y / height + Math.sin(x * 3 + materialPhase) * 0.02 * wear)
-      const index = regionCell(map, u, v)
-      const region = map.regions[map.labels[index]]
+      const [u, v] = owner?.project(x, y) ?? [
+        x / width + 0.5 + z * 0.035 * wear,
+        0.5 - y / height + Math.sin(x * 3 + materialPhase) * 0.02 * wear,
+      ]
+      const cell = regionCell(map, u, v)
+      const region = owner?.region ?? map.regions[map.labels[cell]]
+      const sample = sourceSample(map, region.id, u, v)
+      const index = sample.cell
+      const depth = sample.retained ? fineDepth(sample.u, sample.v) : region.depth
       const front = clamp((z + 0.36) * 0.95)
-      const retained = ids.has(region.id)
+      const retained = owner ? supported && sample.retained : ids.has(region.id) && sample.retained
       const pigment = clamp(
         (retained ? 0.8 : 0.26) *
           settings.memory *
@@ -186,16 +280,20 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
         exposure * settings.memory * memory.trace * front * (retained ? 0.44 + 0.56 * edge : 0.015)
       const revealed =
         wear * memory.exposure * settings.memory * (0.41 + 0.52 * edge) * (0.44 + 0.56 * rough)
-      const tone = target?.color ?? region.color
+      const tone = owner?.region.color ?? target?.color ?? region.color
       const channel = (k: number) =>
-        mix(tint[k] * light, mix(map.color[index * 3 + k], tone[k], embedded ? 0.21 : 0.45), pigment)
+        mix(
+          tint[k] * light,
+          mix(sample.retained ? map.color[index * 3 + k] : tone[k], tone[k], embedded ? 0.21 : 0.45),
+          pigment,
+        )
       return [
         channel(0),
         channel(1),
         channel(2),
-        u,
-        1 - v,
-        embedded ? 0 : clamp(trace + revealed),
+        sample.u,
+        1 - sample.v,
+        embedded || (owner && !retained) ? 0 : clamp(trace + revealed),
         wear,
         rough,
         clamp(0.24 + memory.depth * 0.34 + depth * 0.23 + Math.abs(z) * 0.09),
@@ -252,6 +350,8 @@ export function makeComposition(map: RegionMap, settings: MorphSettings, compact
     materialPhase,
     paint,
     linkBetween,
+    register,
+    join,
     spatial,
     interval,
     worldDirection,
@@ -266,6 +366,7 @@ export interface Pocket {
   direction: number
   region: number
   score: number
+  occlusion?: number
   cells?: number[]
 }
 
@@ -287,6 +388,7 @@ function findPockets(c: Composition): Pocket[] {
     if (labels[start] || map.voidness[start] < 0.23) continue
     const queue = [start]
     labels[start] = 1
+    let occlusion = 0
     let sx = 0,
       sy = 0,
       sxx = 0,
@@ -306,6 +408,7 @@ function findPockets(c: Composition): Pocket[] {
       syy += v * v * w
       sxy += u * v * w
       sd += map.depth[i] * w
+      occlusion += (map.occlusion?.[i] ?? 0) * w
       weight += w
       const add = (j: number) => {
         if (labels[j] || map.voidness[j] < 0.23) return
@@ -333,17 +436,25 @@ function findPockets(c: Composition): Pocket[] {
       ],
       direction: 0.5 * Math.atan2(2 * xy, xx - yy),
       region: map.labels[regionCell(map, u, v)],
-      score: weight / Math.sqrt(queue.length),
+      score: (weight / Math.sqrt(queue.length)) * (1 + (occlusion / weight) * 2.4),
+      occlusion: occlusion / weight,
       cells: queue,
     })
   }
   if (components.length) return components.sort((a, b) => b.score - a.score).slice(0, 7)
   const gaps = map.links
     .filter((link) => link.shared > 0)
-    .sort((a, b) => b.depthGap + b.boundary * 0.6 - (a.depthGap + a.boundary * 0.6))
-  return gaps.slice(0, 3).map(({ a, b, depthGap, distance }) => {
-    const near = map.regions[a],
-      far = map.regions[b]
+    .sort(
+      (a, b) =>
+        b.depthGap +
+        b.boundary * 0.6 +
+        (b.occlusion?.confidence ?? 0) -
+        (a.depthGap + a.boundary * 0.6 + (a.occlusion?.confidence ?? 0)),
+    )
+  return gaps.slice(0, 3).map(({ a, b, depthGap, distance, occlusion }) => {
+    const nearId = occlusion?.near ?? (map.regions[a].depth > map.regions[b].depth ? a : b)
+    const near = map.regions[nearId],
+      far = map.regions[nearId === a ? b : a]
     const u = mix(near.centroid[0], far.centroid[0], 0.53)
     const v = mix(near.centroid[1], far.centroid[1], 0.53)
     return {
@@ -356,7 +467,8 @@ function findPockets(c: Composition): Pocket[] {
         ) +
         Math.PI / 2,
       region: map.labels[regionCell(map, u, v)],
-      score: depthGap,
+      score: depthGap + (occlusion?.confidence ?? 0),
+      occlusion: occlusion?.confidence,
     }
   })
 }
