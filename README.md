@@ -85,9 +85,15 @@ Formation applies the same regional evidence to the placement and direction of e
 
 The mobile baseline is tagged [stable-mobile-studio](https://github.com/petandb-bot/object/tree/stable-mobile-studio).
 
+## Photographic Intelligence
+
+Regional and Formation engines use a detailed depth field alongside the smaller region grid. Colour guides interpolation at supported depth boundaries. Ordered occlusions influence separation and erosion, while some depth and curvature survive inside individual masses. Transformed surfaces sample their own source regions, and generated backing and growth carry material pigment. **Memory** still controls the influence of the photograph.
+
+Open **Region analysis** in Studio settings to see the depth map and region diagram. The [review notes](docs/photographic-review.md) describe the matched builds, photographs, and worker measurements.
+
 ### Review build
 
-Download **object-spatial-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
+Download **object-photographic-preview** from the **Morphology review** workflow, extract it, and serve the folder over HTTP, for example with `python3 -m http.server`.
 
 To regenerate the browser captures, start `npm run preview` after building. Install Playwright with `npm install --no-save --package-lock=false playwright` and `npx playwright install chromium`. The capture script takes the app URL, an output directory, and at least two local photos. It always includes the bundled sandstone sample.
 
