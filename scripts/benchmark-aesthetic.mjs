@@ -96,7 +96,7 @@ try {
           const form = async (settings) =>
             (await run({ type: 'form', revision: request.revision, id: ++id, settings })).form
           for (const settings of plans.slice(0, 10)) await form(settings)
-          for (const settings of plans) {
+          for (const settings of [...plans, ...plans, ...plans]) {
             const data = await form(settings)
             results.push({
               engine: settings.engine,

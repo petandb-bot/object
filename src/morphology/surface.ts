@@ -99,20 +99,24 @@ export function surfaceNets(
     occupied = 0
     deepest = 0
     const touched = [false, false, false]
-    for (let z = 0; z < nz; z++)
-      for (let y = 0; y < ny; y++)
-        for (let x = 0; x < nx; x++) {
+    let deepestIndex = -1
+    for (let y = 0; y < ny; y++)
+      for (let x = 0; x < nx; x++)
+        for (let z = 0; z < nz; z++) {
           const px = x * step + origin[0],
             py = y * step + origin[1],
             pz = z * step + origin[2]
           const distance = field(px, py, pz)
-          if (distance < deepest) {
+          const index = x + y * nx + z * xy
+          // Preserve the original z-major tie break for embedded pigment.
+          if (distance < deepest || (distance === deepest && index < deepestIndex)) {
+            deepestIndex = index
             deepest = distance
             interior = [px, py, pz]
           }
           if (!Number.isFinite(distance))
             throw new Error('The sculpture field contained an invalid coordinate.')
-          lattice[x + y * nx + z * xy] = distance
+          lattice[index] = distance
           if (distance <= 0) {
             if (distance < 0) occupied++
             if (x === 0 || x === nx - 1) touched[0] = true

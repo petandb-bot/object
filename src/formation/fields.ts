@@ -10,6 +10,7 @@ import type { Behavior } from '../morphology/types'
 import type { FormationSeed, FormationSettings } from './types'
 
 export const maxIterations = 24
+export const minimumSupport = 0.027
 
 const materials = {
   chalk: { length: 1, width: 1, thickness: 0.88, speed: 0.58, resistance: 0.31, packing: 0.66 },
@@ -249,6 +250,9 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
       return clamp(-mask.sample(x, y) * 0.36, -0.19, 0.15)
     })
   })
+  // No seed can occupy a site below the best admissible support.
+  // Keep the original linear order for deterministic growth and erosion.
+  const sites: number[] = []
   const erosion = new Float32Array(size)
   const primary = seeds[0]
   const envelope =
@@ -359,6 +363,8 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
             preferred[cell] = n
           }
         }
+        if (domains[preferred[cell]][cell] <= minimumSupport) continue
+        sites.push(cell)
         const local = seeds[preferred[cell]]
         const patch = regional[preferred[cell]]
         const active = patch.activity[column]
@@ -419,6 +425,7 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
     spatialNodes: seeds.map((seed) => photo.nodes[seed.region]),
     preferred,
     domains,
+    sites: Uint32Array.from(sites),
     erosion,
     release,
     links,

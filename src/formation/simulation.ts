@@ -1,7 +1,7 @@
 import { clamp } from '../analysis/features'
 import { variation } from '../analysis/random'
 import type { RegionMap } from '../analysis/regions'
-import { makeFields, maxIterations, type FormationFields } from './fields'
+import { makeFields, maxIterations, minimumSupport, type FormationFields } from './fields'
 import type { FormationSettings, FormationState } from './types'
 
 function empty(size: number): FormationState {
@@ -96,7 +96,8 @@ export class History {
     for (let t = state.iteration + 1; t <= target; t++) {
       const eroding = excavate && t >= 11
       const canGrow = !eroding || t >= 21
-      for (let i = 0; i < f.size; i++) {
+      for (let site = 0; site < f.sites.length; site++) {
+        const i = f.sites[site]
         const owner = state.owner[i]
         if (!owner) continue
         const n = owner - 1
@@ -140,12 +141,12 @@ export class History {
             continue
           }
         }
-        if (!canGrow) continue
+        if (!canGrow || (eroding && state.erosion[i] <= 1)) continue
         for (const offset of f.offsets) {
           const next = i + offset
           if (state.owner[next]) continue
           const support = f.domains[n][next]
-          if (support <= 0.027 || state.erosion[next] || f.release[next] > t) continue
+          if (support <= minimumSupport || state.erosion[next] || f.release[next] > t) continue
           const column = next % f.layer
           const source = f.surface[column]
           const negativeSpace = f.map.voidness[source] > 0.56 && f.barrier[column] > 0.45
