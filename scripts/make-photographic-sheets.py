@@ -3,8 +3,9 @@ from sys import argv
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-if len(argv) != 8:
-    raise SystemExit("Usage: python3 scripts/make-photographic-sheets.py <captures> <repository> <portrait> <architecture> <object> <overlap> <low-contrast>")
+aesthetic = len(argv) == 9
+if not aesthetic and len(argv) != 8:
+    raise SystemExit("Usage: python3 scripts/make-photographic-sheets.py <captures> <repository> <portrait> <architecture> <object> <overlap> <low-contrast> [grass-for-phase-5]")
 
 captures, repository, *photos = map(Path, argv[1:])
 source_names = {
@@ -32,6 +33,8 @@ def pairs(*names):
 
 def sheet(filename, title, description, sections):
     width, margin, gap, image_height = 1400, 36, 10, 180
+    if aesthetic:
+        image_height = 235 if len(sections[0][1]) == 5 else 205
     height = 133 + sum(72 + len(rows) * (image_height + 29) for _, _, rows in sections)
     page = Image.new("RGB", (width, height), paper)
     draw = ImageDraw.Draw(page)
@@ -63,6 +66,62 @@ def sheet(filename, title, description, sections):
 
 
 inputs = [repository / "public" / "samples" / "mesa.webp", *photos]
+if aesthetic:
+    pair = ["Phase 4.1", "Phase 5"]
+    def columns(*labels):
+        return [f"{version}  /  {label}" for label in labels for version in pair]
+
+    rock = "sandstone-"
+    sources = dict(zip([*source_names, "texture"], inputs))
+    def comparison(source, engine):
+        prefix = f"{source}-{engine}-"
+        return [sources[source], *pairs(prefix + "original", prefix + "pale")]
+
+    sheet("aesthetic-forms.webp", "object   /   Photographic form",
+          "Archive light    ·    Seed 639202    ·    Auto Matter    ·    Pale with Grain removes the projected photograph.",
+          [("Regional engines", ["Source", *columns("Original", "Pale + Grain")], [
+              (name, comparison(source, engine)) for source, engine, name in [
+                  ("sandstone", "cast", "Cast   /   sandstone"),
+                  ("portrait", "effigy", "Effigy   /   portrait"),
+                  ("object", "aggregate", "Aggregate   /   rocket and landscape"),
+                  ("overlap", "negative", "Negative   /   cup and saucer"),
+                  ("texture", "remains", "Remains   /   grass"),
+                  ("architecture", "reverse", "Reverse   /   brick facade"),
+                  ("muted", "negative", "Negative   /   low contrast"),
+              ]
+          ])])
+    sheet("aesthetic-variations.webp", "object   /   Other outcomes",
+          "The remaining source and engine pairs from the same run. Each sculpture is fitted independently to the viewport.",
+          [("Regional engines", ["Source", *columns("Original", "Pale + Grain")], [
+              (f"{engine.title()}   /   {source_names.get(source, 'Grass')}", comparison(source, engine))
+              for source, engine in [("portrait", "cast"), ("architecture", "cast"), ("object", "cast"),
+                                     ("overlap", "cast"), ("overlap", "remains"), ("muted", "cast"),
+                                     ("texture", "aggregate"), ("sandstone", "aggregate"),
+                                     ("sandstone", "negative"), ("sandstone", "reverse")]
+          ])])
+    sheet("aesthetic-formation.webp", "object   /   Four growth histories",
+          "Sandstone    ·    Archive light    ·    Seed 639202    ·    Auto Matter    ·    Camera remains fixed as Age changes.",
+          [("Deposits, erosion, contacts and shells", columns("Age 0", "Age 50", "Age 100"), [
+              (engine.title(), pairs(*(rock + engine + "-" + suffix for suffix in ("age-0","age-50","original"))))
+              for engine in ("accretion", "excavation", "negotiation", "differentiation")
+          ]), ("Mature forms without the photo overlay", columns("Pale + Grain", "Pale + Grain"), [
+              ((a.title(), b.title()), pairs(rock + a + "-pale", rock + b + "-pale"))
+              for a,b in [("accretion","excavation"),("negotiation","differentiation")]
+          ])])
+    sheet("aesthetic-space.webp", "object   /   Intervals and supports",
+          "Sandstone    ·    Archive light    ·    Mutate advances twice from 639202. The last section keeps the original seed.",
+          [("Viewpoint", columns("Front", "Side", "Rear"), [
+              (engine.title(), pairs(*(rock + engine + "-" + suffix for suffix in ("original","side","rear"))))
+              for engine in ("negative","reverse")
+          ]), ("Seed changes with Pale and Grain", columns("Start", "Mutate 1", "Mutate 2"), [
+              (engine.title(), pairs(*(rock + engine + "-" + suffix for suffix in ("pale","seed-1","seed-2"))))
+              for engine in ("negative","aggregate")
+          ]), ("Aggregate in six materials", pair * 3, [
+              (tuple(item.title() for item in row), pairs(*(rock + "aggregate-" + item for item in row)))
+              for row in [("chalk","wax","skin"),("alloy","fiber","inclusion")]
+          ])])
+    raise SystemExit
+
 sheet(
     "photographic-depth-review.webp",
     "object / From photo to depth",
