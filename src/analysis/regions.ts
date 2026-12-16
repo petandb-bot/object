@@ -231,14 +231,12 @@ export function decompose(f: Features, limit = 68, photo?: DepthField): RegionMa
       merge(left, right, cost)
   }
   const small = Math.max(5, Math.round(count * 0.01))
+  const minimumDetail = Math.max(4, Math.ceil(small * 0.45))
   for (const { a, b, cost, discontinuity } of contacts) {
-    const left = root(a),
-      right = root(b)
-    if (
-      left !== right &&
-      Math.min(size[left], size[right]) < small &&
-      (discontinuity < 0.31 || Math.min(size[left], size[right]) < 3)
-    )
+    const left = root(a), right = root(b)
+    const smaller = Math.min(size[left], size[right])
+    // Keep narrow, depth-supported regions while merging speckle from the depth estimate.
+    if (left !== right && smaller < small && (discontinuity < 0.43 || smaller < minimumDetail))
       merge(left, right, cost)
   }
 
