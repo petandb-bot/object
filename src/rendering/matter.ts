@@ -78,12 +78,12 @@ export function shadeMatter(
         float grain = 0.28 * sin(dot(grainPosition, vec3(0.81, 1.48, 0.53))
           + 1.7 * sin(dot(grainPosition, vec3(0.57, -0.38, 0.94))))
           + 0.16 * sin(dot(grainPosition, vec3(1.67, -1.16, 0.82)));
-        grain *= reliefFade;
+        grain *= reliefFade * (0.18 + 1.04 * vMatterData.y);
         float oxidation = matterPatina *
           smoothstep(0.19, 0.77, vMatterData.x + vMatterData.y * 0.6);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.67, 0.76, 0.71), oxidation);
         roughnessFactor = clamp(roughnessFactor + matterMicro * (grain + vMatterData.x * 0.8)
-          + (vMatterData.y - 0.5) * matterMicro * 0.34 + oxidation, 0.12, 1.0);
+          + (vMatterData.y - 0.5) * matterMicro * 0.93 + oxidation, 0.12, 1.0);
       `,
       )
       .replace(

@@ -20,11 +20,15 @@ export function reverse(c: Composition): Plan {
   })
   const face = image.map((region, i) => c.contour(region, slabs[i], kind, 1, i === 0 ? 0.06 : 0))
   const origin = c.anchor(main, slabs[0])
-  const sign = rng() < 0.5 ? -1 : 1
+  const zone = c.focus(main)
+  const sign = zone.x < origin[0] ? -1 : 1
+  const setback = clamp(
+    Math.abs(main.depth - c.map.depth[zone.cell]) + (c.map.occlusion?.[zone.cell] ?? 0),
+  )
   const back: Vec = [
-    origin[0] + sign * (0.44 + Math.abs(c.bias)),
-    origin[1] - 0.34 - rng() * 0.3,
-    -0.83 - s.mass * 0.79,
+    origin[0] + sign * (0.29 + Math.abs(c.bias)) + (zone.x - origin[0]) * 0.29,
+    origin[1] - 0.24 + (zone.y - origin[1]) * 0.43,
+    -0.63 - s.mass * 0.79 - setback * 0.52,
   ]
   const spine = solid({
     center: back,
@@ -32,7 +36,11 @@ export function reverse(c: Composition): Plan {
     direction: c.worldDirection(main),
     exponent: 3.5,
   })
-  const shoulder: Vec = [back[0] - sign * 0.71, back[1] + 0.51, back[2] - 0.25]
+  const shoulder: Vec = [
+    back[0] - sign * (0.43 + 0.58 * s.complexity),
+    back[1] + 0.24 + 0.62 * rng(),
+    back[2] - 0.15 - 0.31 * setback,
+  ]
   const supports = [
     bridging(origin, back, 0.24 + s.mass * 0.17),
     bridging(back, shoulder, 0.18 + s.cohesion * 0.1),
@@ -42,12 +50,18 @@ export function reverse(c: Composition): Plan {
     .slice(1, 3)
     .sort(
       (a, b) =>
-        (c.linkBetween(main.id, b.id)?.affinity ?? 0) - (c.linkBetween(main.id, a.id)?.affinity ?? 0),
+        (c.linkBetween(main.id, b.id)?.affinity ?? 0) -
+        (c.linkBetween(main.id, a.id)?.affinity ?? 0),
     )
   for (const [index, region] of secondary.entries()) {
     const anchor = c.anchor(region, slabs[image.indexOf(region)])
     const link = c.spatial.between(main.id, region.id)
-    const joint = span(back, anchor, sign * (0.19 + (link?.interval ?? 0.2) * 0.6), -0.2 - index * 0.24)
+    const joint = span(
+      back,
+      anchor,
+      sign * (0.19 + (link?.interval ?? 0.2) * 0.6),
+      -0.2 - index * 0.24,
+    )
     supports.push(bridging(anchor, joint, 0.15 + s.cohesion * 0.13), bridging(joint, back, 0.18))
     if (index === 0 || s.complexity > 0.69) {
       const end: Vec = [
@@ -63,8 +77,13 @@ export function reverse(c: Composition): Plan {
     .slice(0, 1 + Math.floor(s.complexity * 2))
     .map(
       (p) =>
-        maskedOpening(c, p, [p.center[0], p.center[1], back[2] - 0.36], 0.54, 0.53 + s.mass * 0.35) ??
-        pocketCut(p, 0.54 + s.complexity * 0.17, back[2] - 0.36, 0.53 + s.mass * 0.35),
+        maskedOpening(
+          c,
+          p,
+          [p.center[0], p.center[1], back[2] - 0.36],
+          0.54,
+          0.53 + s.mass * 0.35,
+        ) ?? pocketCut(p, 0.54 + s.complexity * 0.17, back[2] - 0.36, 0.53 + s.mass * 0.35),
     )
   cuts.push(
     solid({
