@@ -11,6 +11,7 @@ export interface Plan {
   paint: Paint
   parts: PartData[]
   half: Vec
+  anchor?: Vec
 }
 
 export function buildForm(
@@ -31,6 +32,7 @@ export function buildForm(
     resolution,
     form.behavior,
     form.half,
+    form.anchor,
   )
   const shell = profiles[form.behavior].internal.shell
   if (shell) {
