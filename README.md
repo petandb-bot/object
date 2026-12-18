@@ -2,6 +2,18 @@
 
 object is a browser studio that uses photographs as raw material for sculpture. A bundled sandstone scene opens with precomputed depth. Open or drop a photo, or use the camera on a secure origin. Pick an engine and a Finish, and use the Texture control to switch between the fine photograph and the sampled Grain finish. Shape the result with Depth, Integrity, Density, and Structure. Mutate makes a new seeded variation and Undo restores the previous design. Drag to orbit, scroll or pinch to zoom, and use Reset View to return to the front. Photo saves the current view as a PNG with a 2048 or 4096 px long edge. Set PNG background to Transparent in Studio settings for an alpha-channel export.
 
+## Photographic Presence
+
+Choose **Photo** under Texture to explore three expressions on the same sculpture. Switching keeps the form, light and viewpoint in place.
+
+- **Material** is the default. The image becomes pigment, grain and fragments carried by the form.
+- **Projection** places one photograph across the surfaces facing the front. Use **Reset View** to see the fragments line up, then orbit to reveal the gaps between them.
+- **Transfer** lets parts of the image survive on the surface. Some areas keep fine detail while others hold only a stain or reveal bare material.
+
+**Photo Presence** adjusts image strength in Projection and Transfer. **Transfer Coverage** changes how much of the surface holds the image.
+
+[View the matched sculptures and orbit comparison](docs/presence-review.md)
+
 ## Development direction
 
 **Keep the interface simple and the generated objects unpredictable.**
@@ -159,7 +171,7 @@ The sheet scripts require Pillow 10.1 or newer. The review photos are available 
 - `src/rendering/` handles Three.js/WebGL 2, material properties, camera controls, replacement and disposal of geometry, and PNG capture.
 - `public/samples/` contains an original generated photograph and its precomputed AI depth.
 
-Photo textures are sampled separately from the geometry grid, up to 3072 px on desktop and 2048 px on compact devices. Original Finish preserves more of the source color and contrast. Regional forms keep sparse photo traces, embed pigment from the source, and reveal color along eroded layers. Point-cloud engines use sampled color. Depth is relative, with nearer values larger. Approximate luminance-based depth is labeled while inference runs or after a failure. Studio settings accepts an aligned grayscale depth map (white is near) and offers an AI retry after failure.
+Photo textures are sampled separately from the geometry grid, up to 3072 px on desktop and 2048 px on compact devices. Original Finish preserves more of the source color and contrast. Regional forms keep sparse photo traces, embed pigment from the source, and reveal color along eroded layers. In Material, point clouds use sampled color. Depth is relative, with nearer values larger. Approximate luminance-based depth is labeled while inference runs or after a failure. Studio settings accepts an aligned grayscale depth map (white is near) and offers an AI retry after failure.
 
 ## GitHub Pages
 

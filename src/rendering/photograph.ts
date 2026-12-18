@@ -1,5 +1,6 @@
 import { CanvasTexture, Mesh, MeshPhysicalMaterial, SRGBColorSpace, type Texture } from 'three'
 import { fitSize } from '../analysis/images'
+import { projectionFragment, projectionVertex } from './projection-shader'
 import { baseExposure } from './lighting'
 
 export type TextureStyle = 'photo' | 'grain'
@@ -40,13 +41,18 @@ export function applyPhotograph(
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nattribute float photoWeight;\nvarying float vPhotoWeight;\nvarying vec3 vPhotoLocal;',
+        projectionVertex +
+          '#include <common>\nattribute float photoWeight;\nvarying float vPhotoWeight;\nvarying vec3 vPhotoLocal;',
       )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvPhotoWeight = photoWeight;\nvPhotoLocal = position;',
+        '#include <begin_vertex>\nvPhotoWeight = photoWeight;\nvPhotoLocal = position; vReceiver = (photoView * vec4(position, 1.)).xyz;',
       )
     shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_pars_fragment>',
+        '#include <map_pars_fragment>\n' + projectionFragment,
+      )
       .replace(
         '#include <common>',
         `#include <common>
@@ -60,20 +66,32 @@ export function applyPhotograph(
       .replace(
         '#include <map_fragment>',
         `
-        vec3 photoColor = texture2D(map, vMapUv).rgb;
-        float photoLight = dot(photoColor, vec3(0.2126, 0.7152, 0.0722));
-        vec3 glaze = mix(photoTint * (0.53 + 0.47 * photoLight), photoColor, photoColorMix);
-        vec3 localFacing = cross(dFdx(vPhotoLocal), dFdy(vPhotoLocal));
-        float projection = abs(localFacing.z) / max(length(localFacing), 0.0000000001);
-        float photoCoverage = clamp(vPhotoWeight, 0.0, 1.0) * mix(1.0, smoothstep(0.13, 0.61, projection), regionalPhoto);
-        if (regionalPhoto < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, glaze, photoCoverage);
+        vec3 photoColor;
+        float photoCoverage;
+        vec3 glaze;
+        if (photoMode < 0.5) {
+          photoColor = texture2D(map, vMapUv).rgb;
+          float photoLight = dot(photoColor, vec3(0.2126, 0.7152, 0.0722));
+          glaze = mix(photoTint * (0.53 + 0.47 * photoLight), photoColor, photoColorMix);
+          vec3 localFacing = cross(dFdx(vPhotoLocal), dFdy(vPhotoLocal));
+          float projection = abs(localFacing.z) / max(length(localFacing), 0.0000000001);
+          photoCoverage = clamp(vPhotoWeight, 0.0, 1.0) * mix(1.0, smoothstep(0.13, 0.61, projection), regionalPhoto);
+          if (regionalPhoto < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, glaze, photoCoverage);
+        } else {
+          vec3 face = cross(dFdx(vReceiver), dFdy(vReceiver));
+          float facing = dot(face, normalize(-vReceiver)) / max(1e-12,length(face));
+          vec4 layer = photographicLayer(facing, vPhotoWeight, ${regional ? 'vMatterData' : 'vec3(0.,roughness,0.5)'});
+          photoColor = layer.rgb;
+          glaze = photoColor * mix(0.68, 1.0, objectRaw);
+          photoCoverage = layer.a;
+        }
       `,
       )
       .replace(
         '#include <color_fragment>',
         `
         #include <color_fragment>
-        if (regionalPhoto > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, glaze, photoCoverage);
+        if (regionalPhoto > 0.5 || photoMode > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, glaze, photoCoverage);
       `,
       )
       .replace(
@@ -82,6 +100,7 @@ export function applyPhotograph(
         #include <tonemapping_fragment>
         float angleToCamera = abs(dot(normal, normalize(vViewPosition)));
         float fidelity = photoCoverage * photoColorMix * photoColorMix * smoothstep(0.08, 0.93, angleToCamera);
+        if (photoMode > 0.5) fidelity = photoCoverage * 0.64;
         vec3 sourceColor = photoColor;
         #ifdef TONE_MAPPING
           sourceColor = mix(photoColor, toneMapping(photoColor), clamp(abs(toneMappingExposure - ${baseExposure}), 0.0, 1.0));

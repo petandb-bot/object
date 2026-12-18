@@ -18,6 +18,7 @@ import {
   type Object3D,
   type WebGLRenderTarget,
 } from 'three'
+import { defaultPhoto, PhotographicProjector, type PhotoSettings, type PhotoSource } from './projection'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { disposeMesh } from '../engines/geometry'
@@ -47,6 +48,8 @@ export class Studio {
   private camera = new PerspectiveCamera(38, 1, 0.04, 80)
   private controls: OrbitControls
   private sculpture?: Object3D
+  private projector?: PhotographicProjector
+  private photoSettings = defaultPhoto
   private points: ShaderMaterial[] = []
   private bounds?: Box3
   private backdrop?: CanvasTexture
@@ -71,6 +74,7 @@ export class Studio {
   constructor(
     private container: HTMLElement,
     onContext: (lost: boolean) => void,
+    private onProjectionError: () => void,
   ) {
     this.renderer = new WebGLRenderer({
       alpha: true,
@@ -103,6 +107,7 @@ export class Studio {
     canvas.addEventListener('webglcontextlost', (event) => {
       event.preventDefault()
       this.lost = true
+      this.projector?.dispose()
       onContext(true)
     })
     canvas.addEventListener('webglcontextrestored', () => {
@@ -110,6 +115,7 @@ export class Studio {
       this.updateContext()
       this.resize(true)
       onContext(false)
+      this.setPhoto(this.photoSettings)
     })
     new ResizeObserver(() => {
       if (this.resizeFrame) return
@@ -240,7 +246,22 @@ export class Studio {
     this.controls.autoRotate = spin
   }
 
-  show(sculpture: Sculpture, box: Box3, fit: boolean) {
+  setPhoto(settings: Readonly<PhotoSettings>) {
+    this.photoSettings = settings
+    if (this.lost || !this.projector) return
+    try {
+      this.projector.update(settings, this.renderer)
+    } catch (error) {
+      console.error(error)
+      this.photoSettings = defaultPhoto
+      this.projector.update(defaultPhoto, this.renderer)
+      this.onProjectionError()
+    }
+    this.dirty = true
+  }
+
+  show(sculpture: Sculpture, box: Box3, fit: boolean, photo?: PhotoSource) {
+    this.projector?.dispose()
     if (this.sculpture) {
       this.scene.remove(this.sculpture)
       disposeMesh(this.sculpture)
@@ -248,7 +269,7 @@ export class Studio {
     this.sculpture = sculpture.mesh
     const center = sculpture.origin ? new Vector3(...sculpture.origin) : box.getCenter(new Vector3())
     this.sculpture.position.copy(center).negate()
-    this.bounds = box.clone().translate(center.negate())
+    this.bounds = box.clone().translate(this.sculpture.position)
     this.scene.add(this.sculpture)
     this.points = []
     this.sculpture.traverse((child) => {
@@ -261,6 +282,8 @@ export class Studio {
         shadeLighting(child.material, this.uniformState)
       }
     })
+    this.projector = photo ? new PhotographicProjector(this.sculpture, box, center, photo) : undefined
+    this.setPhoto(this.photoSettings)
     this.setPointScale(this.container.clientHeight * this.pixelRatio, this.pixelRatio)
     if (fit) this.fitView()
     this.dirty = true
