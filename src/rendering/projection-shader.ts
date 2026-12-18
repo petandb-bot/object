@@ -1,5 +1,3 @@
-import type { WebGLProgramParametersWithUniforms } from 'three'
-
 export const projectionVertex = `
   uniform mat4 photoView;
   varying vec3 vReceiver;
@@ -69,28 +67,3 @@ export const projectionFragment = `
     return vec4(detail, mask * photoPresence);
   }
 `
-
-export function projectPoints(shader: WebGLProgramParametersWithUniforms) {
-  shader.vertexShader =
-    'varying float vPointFacing;\n' +
-    projectionVertex +
-    shader.vertexShader.replace(
-      'void main() {',
-      `void main() {
-        vReceiver = (photoView * vec4(position, 1.0)).xyz;
-        vec3 eye = (photoView * inverse(modelViewMatrix))[3].xyz;
-        vPointFacing = dot(normalize(eye - vReceiver), normalize(-vReceiver));`,
-    )
-  shader.fragmentShader =
-    'uniform sampler2D map;\nvarying float vPointFacing;\n' +
-    projectionFragment +
-    shader.fragmentShader.replace(
-      'vec3 rgb = pigment',
-      `
-      if (photoMode > 0.5) {
-        vec4 layer = photographicLayer(1.0, vWeight, vec3(0.,uRough,0.5));
-        pigment = mix(pigment,layer.rgb,layer.a * smoothstep(0.,0.5,vPointFacing));
-      }
-      vec3 rgb = pigment`,
-    )
-}

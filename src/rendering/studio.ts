@@ -18,7 +18,6 @@ import {
   type Object3D,
   type WebGLRenderTarget,
 } from 'three'
-import { defaultPhoto, PhotographicProjector, type PhotoSettings, type PhotoSource } from './projection'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { disposeMesh } from '../engines/geometry'
@@ -31,6 +30,8 @@ import {
   type Lighting,
   type LightingState,
 } from './lighting'
+import { fieldOfView, fitDistance } from './framing'
+import { defaultPhoto, PhotographicProjector, type PhotoSettings, type PhotoSource } from './projection'
 import { lightingUniforms, shadeLighting } from './light-shader'
 
 const backgrounds = {
@@ -45,7 +46,7 @@ const startDirection = new Vector3(0.54, 0.24, 1).normalize()
 export class Studio {
   private renderer: WebGLRenderer
   private scene = new Scene()
-  private camera = new PerspectiveCamera(38, 1, 0.04, 80)
+  private camera = new PerspectiveCamera(fieldOfView, 1, 0.04, 80)
   private controls: OrbitControls
   private sculpture?: Object3D
   private projector?: PhotographicProjector
@@ -295,25 +296,13 @@ export class Studio {
 
   private fitView(direction = startDirection) {
     if (!this.bounds) return
-    const right = new Vector3().crossVectors(this.camera.up, direction).normalize()
-    const up = new Vector3().crossVectors(direction, right).normalize()
-    const tangent = Math.tan((this.camera.fov * Math.PI) / 360)
-    const { min, max } = this.bounds
-    let distance = 0
-    for (const x of [min.x, max.x])
-      for (const y of [min.y, max.y])
-        for (const z of [min.z, max.z]) {
-          const p = new Vector3(x, y, z)
-          const horizontal = Math.abs(p.dot(right)) / (tangent * this.camera.aspect * 0.86)
-          const vertical = Math.abs(p.dot(up)) / (tangent * 0.79)
-          distance = Math.max(distance, Math.max(horizontal, vertical) + p.dot(direction))
-        }
+    const distance = fitDistance(this.bounds, direction, this.camera.aspect)
     const { autoRotate, enableDamping } = this.controls
     this.controls.autoRotate = false
     this.controls.enableDamping = false
     this.controls.update()
     this.controls.target.set(0, 0, 0)
-    this.camera.position.copy(direction).multiplyScalar(Math.max(1, distance))
+    this.camera.position.copy(direction).multiplyScalar(distance)
     this.controls.update()
     this.controls.enableDamping = enableDamping
     this.controls.autoRotate = autoRotate

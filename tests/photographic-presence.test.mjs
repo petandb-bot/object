@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { Box3, BoxGeometry, Group, Mesh, MeshPhysicalMaterial, Texture, Vector3 } from 'three'
+import { Box3, BoxGeometry, Group, Mesh, MeshPhysicalMaterial, Points, Texture, Vector3 } from 'three'
 import { createServer } from 'vite'
 
 const server = await createServer({
@@ -12,6 +12,9 @@ after(() => server.close())
 const { PhotographicProjector, defaultPhoto, projectionFrame } = await server.ssrLoadModule(
   '/src/rendering/projection.ts',
 )
+
+const { fitDistance } = await server.ssrLoadModule('/src/rendering/framing.ts')
+const { pointMaterial } = await server.ssrLoadModule('/src/rendering/materials.ts')
 
 const source = { texture: new Texture(), aspect: 1.5, span: 4.5, compact: false }
 const box = new Box3(new Vector3(-2, -1, -1), new Vector3(3, 2, 1))
@@ -31,6 +34,16 @@ test('the source plane keeps its origin and aspect across budgets and off-center
   }
 })
 
+test('the projector follows a square front fit even for a portrait viewport', () => {
+  const bounds = box.clone().translate(center.clone().negate())
+  const front = new Vector3(0, 0, 1)
+  const distance = fitDistance(bounds, front, 1)
+  const { camera } = projectionFrame(box, center, source)
+  assert.equal(camera.position.z, center.z + distance)
+  assert(fitDistance(bounds, front, 0.5) > distance)
+  assert.equal(fitDistance(new Box3(new Vector3(), new Vector3()), front, 1), 1)
+})
+
 test('one local frame and one depth pass serve nested receivers, rotations and mode changes', () => {
   const root = new Group()
   const group = new Group()
@@ -40,7 +53,8 @@ test('one local frame and one depth pass serve nested receivers, rotations and m
   const a = make(),
     b = make()
   b.position.x = -1
-  root.add(a)
+  const points = new Points(new BoxGeometry(), pointMaterial('Original'))
+  root.add(a, points)
   group.add(b)
   const material = a.material
   const projector = new PhotographicProjector(root, box, center, source)
@@ -53,6 +67,10 @@ test('one local frame and one depth pass serve nested receivers, rotations and m
     second = shader(b)
   assert.deepEqual(first.photoView.value, second.photoView.value)
   assert.equal(first.photoDepth, second.photoDepth)
+  assert.equal(points.material.uniforms.map.value, source.texture)
+  assert.equal(points.material.uniforms.photoDepth, first.photoDepth)
+  assert.equal(points.material.uniforms.photoMode, first.photoMode)
+  assert.deepEqual(points.material.uniforms.photoView.value, first.photoView.value)
   let renders = 0,
     released = 0,
     active = null

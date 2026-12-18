@@ -69,7 +69,9 @@ async function context(width, height, mobile = true) {
     }
     const matrix = gl.uniformMatrix4fv
     gl.uniformMatrix4fv = function (location, transpose, values, ...args) {
-      if (names.get(location) === 'modelViewMatrix') window.pose = Array.from(values)
+      // 深度用の投影カメラを除き、画面に描くカメラだけを記録する。
+      if (names.get(location) === 'modelViewMatrix' && !this.getParameter(this.DRAW_FRAMEBUFFER_BINDING))
+        window.pose = Array.from(values)
       matrix.call(this, location, transpose, values, ...args)
     }
   })
@@ -98,6 +100,32 @@ async function start(page) {
   await page.evaluate(() => document.fonts.ready)
   await ready(page)
 }
+async function verifyProjectionRecovery(page) {
+  const status = page.locator('#status')
+  const previous = await status.textContent()
+  const projection = button(page, 'Projection')
+  await page.locator(stage).evaluate((canvas) => {
+    const gl = canvas.getContext('webgl2')
+    const check = gl.checkFramebufferStatus
+    gl.checkFramebufferStatus = () => {
+      gl.checkFramebufferStatus = check
+      return gl.FRAMEBUFFER_UNSUPPORTED
+    }
+  })
+  await projection.tap()
+  assert.equal(await button(page, 'Material').getAttribute('aria-pressed'), 'true')
+  assert.match(await status.textContent(), /Projection unavailable/)
+  await projection.tap()
+  assert.equal(await projection.getAttribute('aria-pressed'), 'true')
+  assert.equal(await status.textContent(), previous)
+  assert(await by(page, 'Photo Presence').isVisible())
+  assert(await by(page, 'Transfer Coverage').isHidden())
+  await button(page, 'Transfer').tap()
+  await reachable(page, '#coverage')
+  await button(page, 'Material').tap()
+  console.log('PASS', engine, 'projection fallback, retry and transfer controls')
+}
+
 async function settings(page) {
   const summary = page.locator('.settings > summary')
   if (!(await summary.evaluate((el) => el.parentElement.open))) await summary.click()
@@ -321,6 +349,7 @@ try {
     const requests = await page.evaluate(() => window.messages.length)
     const sculpture = await page.locator('#viewport').boundingBox()
     await tab(page, 'Surface').tap()
+    await verifyProjectionRecovery(page)
     await tab(page, 'Surface').press('ArrowRight')
     assert.equal(await tab(page, 'Light').getAttribute('aria-selected'), 'true')
     await button(page, 'Light settings').tap()
