@@ -94,7 +94,10 @@ test('Aggregate and Negative produce reproducible and input-dependent compositio
       buildForm(map, { ...setup, seed: 819911 }, true, plan).parts[0].positions,
       form.parts[0].positions,
     )
-    assert.notDeepEqual(buildForm(other, setup, true, plan).parts[0].positions, form.parts[0].positions)
+    assert.notDeepEqual(
+      buildForm(other, setup, true, plan).parts[0].positions,
+      form.parts[0].positions,
+    )
   }
   assert.notEqual(
     buildForm(map, { ...design, engine: 'aggregate' }, true, aggregate).volume,
@@ -194,4 +197,49 @@ test('compound assembly disposes surfaces and particles and keeps photographic p
   }
   disposeMesh(sculpture.mesh)
   assert.equal(disposed, sculpture.mesh.children.length * 2)
+})
+
+test('Negative samples a one-cell wall between Compact grid planes without inflating it', () => {
+  const map = decompose(
+    features((u, v) =>
+      Math.abs(u - 0.6 + v * 0.28) < 0.018 ? [78, 89, 70, 0.84] : [71, 68, 67, 0.14 + u * 0.1],
+    ),
+    51,
+  )
+  map.voidness.fill(0)
+  for (let j = 12; j < 23; j++) map.voidness[j * map.width + 25] = 0.42
+  for (const seed of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 32, 42, 77, 643, 5128, 639202]) {
+    const form = buildForm(
+      map,
+      { engine: 'negative', matter: 'skin', mass: 0, cohesion: 0, memory: 1, complexity: 0, seed },
+      true,
+      negative,
+    )
+    inspect(form.parts[0])
+    assert.equal(form.fieldResolution, 35)
+    assert(form.volume > 0 && form.volume < 0.24)
+  }
+})
+
+test('the seeded area of wear follows an actual photo boundary and leaves quiet space', async () => {
+  const { boundaryFocus } = await server.ssrLoadModule('/src/spatial/focus.ts')
+  const map = decompose(features(buildings))
+  const region = map.regions.find((r) => r.role === 'Primary mass')
+  const cells = new Set()
+  for (const seed of [0, 1, 2, 3, 42, 639202]) {
+    const focus = boundaryFocus(map, region, 4.7, 3.76, seed, 0.55)
+    assert(region.boundary.includes(focus.cell))
+    assert.equal(focus.at(focus.x, focus.y), 1)
+    assert(
+      region.cells.some(
+        (i) =>
+          focus.at(
+            (((i % map.width) + 0.5) / map.width - 0.5) * 4.7,
+            (0.5 - (Math.floor(i / map.width) + 0.5) / map.height) * 3.76,
+          ) === 0,
+      ),
+    )
+    cells.add(focus.cell)
+  }
+  assert(cells.size > 1)
 })

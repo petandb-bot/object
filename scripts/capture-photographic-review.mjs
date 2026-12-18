@@ -3,11 +3,11 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
-const [baseline, current, output, portrait, architecture, object, overlap, muted] =
+const [baseline, current, output, portrait, architecture, object, overlap, muted, texture] =
   process.argv.slice(2)
 if (!muted) {
   throw new Error(
-    'Usage: node scripts/capture-photographic-review.mjs <baseline> <current> <output> <portrait> <architecture> <object> <overlap> <muted>',
+    'Usage: node scripts/capture-photographic-review.mjs <baseline> <current> <output> <portrait> <architecture> <object> <overlap> <muted> [texture]',
   )
 }
 const { chromium } = createRequire(import.meta.url)(
@@ -19,6 +19,7 @@ const browser = await chromium.launch({
 })
 await mkdir(output, { recursive: true })
 const formation = ['accretion', 'excavation', 'negotiation', 'differentiation']
+const aesthetic = process.env.OBJECT_AESTHETIC === '1'
 const sources = [
   ['sandstone', undefined, ['cast', 'reverse', 'aggregate', 'negative', ...formation]],
   ['portrait', portrait, ['cast', 'effigy']],
@@ -26,6 +27,7 @@ const sources = [
   ['object', object, ['cast', 'aggregate']],
   ['overlap', overlap, ['cast', 'negative', 'remains']],
   ['muted', muted, ['cast', 'negative']],
+  ...(aesthetic && texture ? [['texture', texture, ['remains', 'aggregate']]] : []),
 ]
 const fixtures = process.env.OBJECT_REVIEW_SETUP
 const mode = process.env.OBJECT_PHOTO_BUILD
@@ -70,7 +72,10 @@ async function review(url, version, compact = false, records = []) {
             window.review.features = request.features
             window.review.requested = request.revision
           }
-          if (this.analysis && request.type === 'form') window.review.formRequests++
+          if (this.analysis && request.type === 'form') {
+            window.review.formRequests++
+            window.review.settings = request.settings
+          }
           if (this.depth) this.start = performance.now()
           super.postMessage(request, transfer)
         }
@@ -95,7 +100,8 @@ async function review(url, version, compact = false, records = []) {
       )
     const settings = page.locator('.settings')
     const open = async (dialog) => {
-      if (!(await dialog.evaluate((el) => el.open))) await dialog.locator(':scope > summary').click()
+      if (!(await dialog.evaluate((el) => el.open)))
+        await dialog.locator(':scope > summary').click()
     }
     const snap = async (name, angle = 4) => {
       await button('Reset View').press('Space')
@@ -107,7 +113,8 @@ async function review(url, version, compact = false, records = []) {
       return canvas.screenshot({
         path: name && join(output, version + '-' + name + '.png'),
         scale: 'css',
-        style: '.viewport-heading,.viewport-footer,.crosshair,.process{visibility:hidden!important}',
+        style:
+          '.viewport-heading,.viewport-footer,.crosshair,.process{visibility:hidden!important}',
       })
     }
     const age = async (value) => {
@@ -137,6 +144,7 @@ async function review(url, version, compact = false, records = []) {
         source,
         engine,
         operation,
+        settings: await page.evaluate(() => window.review.settings),
         compact,
         ms: Number(ms),
         grid: Number(grid),
@@ -149,7 +157,7 @@ async function review(url, version, compact = false, records = []) {
       await page
         .locator('#status')
         .filter({ hasText: /AI depth ready/ })
-        .waitFor({ timeout: 120000 })
+        .waitFor({ timeout: 240000 })
       // With a real upload, approximate depth is installed first.
       await page.waitForFunction(
         (previous) =>
@@ -175,7 +183,10 @@ async function review(url, version, compact = false, records = []) {
           const ctx = canvas.getContext('2d')
           const data = ctx.createImageData(width, height)
           for (let i = 0; i < depth.length; i++) {
-            data.data[i * 4] = data.data[i * 4 + 1] = data.data[i * 4 + 2] = Math.round(depth[i] * 255)
+            data.data[i * 4] =
+              data.data[i * 4 + 1] =
+              data.data[i * 4 + 2] =
+                Math.round(depth[i] * 255)
             data.data[i * 4 + 3] = 255
           }
           ctx.putImageData(data, 0, 0)
@@ -202,7 +213,10 @@ async function review(url, version, compact = false, records = []) {
           ms: preview.analysisMs,
           size: [preview.width, preview.height],
           regions: preview.regions.length,
-          detail: [preview.depth?.width ?? features.width, preview.depth?.height ?? features.height],
+          detail: [
+            preview.depth?.width ?? features.width,
+            preview.depth?.height ?? features.height,
+          ],
           ordered: preview.links.filter((x) => x.occlusion).length,
           model,
         }
@@ -224,17 +238,30 @@ async function review(url, version, compact = false, records = []) {
           await ready()
         }
       } else {
-        await diagnostics(source)
+        if (!aesthetic) await diagnostics(source)
         for (const engine of engines) {
           await pick(engine)
           const name = source + '-' + engine
-          if (engine === 'cast') {
+          if (aesthetic) await metrics(source, engine, 'first')
+          if (engine === 'cast' || aesthetic) {
             await snap(name + '-original')
             const before = await page.evaluate(() => window.review.formRequests)
             await button('Pale').press('Space')
             await button('Grain texture').press('Space')
             await snap(name + '-pale')
             assert.equal(await page.evaluate(() => window.review.formRequests), before)
+            if (aesthetic && source === 'sandstone' && ['negative', 'aggregate'].includes(engine)) {
+              for (let i = 1; i <= 2; i++) {
+                await button('Mutate').press('Space')
+                await ready()
+                await metrics(source, engine, 'mutation-' + i)
+                await snap(name + '-seed-' + i)
+              }
+              for (let i = 0; i < 2; i++) {
+                await button('Undo').press('Space')
+                await ready()
+              }
+            }
             await button('Original').press('Space')
             await button('Photo texture').press('Space')
           } else await snap(name + '-original')
@@ -257,7 +284,7 @@ async function review(url, version, compact = false, records = []) {
             await ready()
           }
           if (source === 'sandstone' && formation.includes(engine)) {
-            for (const value of [0, 35]) {
+            for (const value of aesthetic ? [0, 50] : [0, 35]) {
               await age(value)
               await snap(name + '-age-' + value)
             }
@@ -296,7 +323,10 @@ try {
     for (const [url, version] of builds) {
       const records = []
       await review(url, version, false, records)
-      await writeFile(join(output, version + '-analysis.json'), JSON.stringify(records, null, 2) + '\n')
+      await writeFile(
+        join(output, version + '-analysis.json'),
+        JSON.stringify(records, null, 2) + '\n',
+      )
     }
   }
 } finally {

@@ -3,19 +3,35 @@ import { clamp } from '../analysis/features'
 import { random } from '../analysis/random'
 import { regionCell, type RegionMap } from '../analysis/regions'
 import type { Vec } from '../engines/types'
+import { boundaryFocus } from '../spatial/focus'
 import { intervalOffset, spatialMatter, spatialSurvey } from '../spatial/layout'
 import { maskDistance } from '../morphology/masks'
 import type { Behavior } from '../morphology/types'
 import type { FormationSeed, FormationSettings } from './types'
 
 export const maxIterations = 24
+export const minimumSupport = 0.027
 
 const materials = {
   chalk: { length: 1, width: 1, thickness: 0.88, speed: 0.58, resistance: 0.31, packing: 0.66 },
   wax: { length: 0.99, width: 1.22, thickness: 1.22, speed: 0.92, resistance: 0.49, packing: 0.87 },
   skin: { length: 1.1, width: 1.08, thickness: 0.44, speed: 0.71, resistance: 0.29, packing: 0.63 },
-  alloy: { length: 1.18, width: 0.87, thickness: 0.84, speed: 0.56, resistance: 0.81, packing: 0.94 },
-  fiber: { length: 1.29, width: 0.6, thickness: 0.63, speed: 0.69, resistance: 0.68, packing: 0.72 },
+  alloy: {
+    length: 1.18,
+    width: 0.87,
+    thickness: 0.84,
+    speed: 0.56,
+    resistance: 0.81,
+    packing: 0.94,
+  },
+  fiber: {
+    length: 1.29,
+    width: 0.6,
+    thickness: 0.63,
+    speed: 0.69,
+    resistance: 0.68,
+    packing: 0.72,
+  },
   inclusion: {
     length: 0.97,
     width: 1.12,
@@ -105,8 +121,10 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
   const [width, height] = sourceSize(map)
   const origins = seedsFrom(map, settings)
   const depthField = map.photo
-  const localDepth = depthField && depthSampler(depthField.width, depthField.height, depthField.depth)
-  const globalDepth = depthField && depthSampler(depthField.width, depthField.height, depthField.global)
+  const localDepth =
+    depthField && depthSampler(depthField.width, depthField.height, depthField.depth)
+  const globalDepth =
+    depthField && depthSampler(depthField.width, depthField.height, depthField.global)
   const discontinuity =
     depthField && depthSampler(depthField.width, depthField.height, depthField.boundary)
   const photo = spatialSurvey(map)
@@ -127,7 +145,15 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
     settings.engine === 'negotiation' ? 1.13 : settings.engine === 'excavation' ? 0.32 : 0.76
   const seeds = origins.map((seed, i): FormationSeed => {
     const region = map.regions[seed.region]
-    const [a, b, c] = intervalOffset(map, initial, region, [width, height], matter, settings, spread)
+    const [a, b, c] = intervalOffset(
+      map,
+      initial,
+      region,
+      [width, height],
+      matter,
+      settings,
+      spread,
+    )
     const node = photo.nodes[seed.region]
     const weight = clamp(node.weight / photo.nodes[initial.id].weight)
     const angle = Math.atan2(seed.axis[1], seed.axis[0])
@@ -164,7 +190,9 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
   const gapZ = opposing ? (mainZ + opposing.point[2]) * 0.5 : mainZ
   const [axisX, axisY] = seeds[0].axis
   const laneStrength =
-    (strongestGap?.link?.interval ?? 0) * opening * (settings.engine === 'negotiation' ? 1.13 : 0.47)
+    (strongestGap?.link?.interval ?? 0) *
+    opening *
+    (settings.engine === 'negotiation' ? 1.13 : 0.47)
   const links = seeds.map((from) =>
     seeds.map((to) => photo.between(from.region, to.region)?.cohesion ?? 0),
   )
@@ -222,11 +250,29 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
       return clamp(-mask.sample(x, y) * 0.36, -0.19, 0.15)
     })
   })
+  // No seed can occupy a site below the best admissible support.
+  // Keep the original linear order for deterministic growth and erosion.
+  const sites: number[] = []
   const erosion = new Float32Array(size)
   const primary = seeds[0]
   const envelope =
     settings.engine === 'negotiation' ? 1.12 : settings.engine === 'excavation' ? 1.18 : 1.06
-  const regional = seeds.map((seed) => {
+  const deposit = settings.engine === 'accretion'
+  const compete = settings.engine === 'negotiation'
+  const shell = settings.engine === 'differentiation'
+  const regional = seeds.map((seed, n) => {
+    const focus = boundaryFocus(
+      map,
+      map.regions[seed.region],
+      width,
+      height,
+      settings.formationSeed,
+      settings.complexity,
+    )
+    const driftX = origins[n].point[0] - seed.point[0],
+      driftY = origins[n].point[1] - seed.point[1]
+    const activity = new Float32Array(layer)
+    const thickness = new Float32Array(layer)
     const [a, b] = seed.point
     const [dx, dy] = seed.axis
     const along = new Float32Array(layer)
@@ -236,9 +282,27 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
       const [x, y] = point(i)
       along[i] = (x - a) * dx + (y - b) * dy
       across[i] = (y - b) * dx - (x - a) * dy
-      cap[i] =
-        Math.sin(along[i] * 4.8 + across[i] * 1.7 + seed.region * 0.41) *
-        (settings.engine === 'accretion' ? 0.14 : 0.066)
+      // One inclined bank, fed on the photographed side of the growing front.
+      const bank = clamp(
+        0.5 + ((seed.polarity * along[i]) / seed.size[0]) * 0.53 + footprints[n][i],
+      )
+      const local = focus.at(x + driftX, y + driftY)
+      activity[i] = clamp(local * 0.72 + bank * 0.43 + barrier[i] * 0.28)
+      const depthScale = deposit
+        ? 0.51 + 0.69 * bank + 0.68 * local
+        : shell
+          ? 1.19 + 0.22 * bank - 0.47 * local
+          : compete
+            ? 0.79 + 0.43 * local
+            : 1
+      thickness[i] = 1 / (seed.size[2] * material.thickness * depthScale)
+      cap[i] = deposit
+        ? (0.39 - bank) * 0.35 - local * 0.23
+        : shell
+          ? local * 0.26
+          : compete
+            ? seed.polarity * local * 0.41
+            : 0.14 * local
     }
     const shift = 0.1 + 0.06 * photo.nodes[seed.region].emphasis
     const sourceDepth = map.regions[seed.region].depth
@@ -253,12 +317,13 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
       along,
       across,
       cap,
+      activity,
+      thickness,
       shift,
       stratification,
       z: seed.point[2],
-      invLength: 1 / (seed.size[0] * material.length),
-      invWidth: 1 / (seed.size[1] * material.width),
-      invThickness: 1 / (seed.size[2] * material.thickness),
+      invLength: (compete ? 0.83 : shell ? 1.14 : 1) / (seed.size[0] * material.length),
+      invWidth: (compete ? 1.34 : deposit ? 0.91 : 1) / (seed.size[1] * material.width),
     }
   })
   for (let k = 1; k < nz - 1; k++)
@@ -277,8 +342,11 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
           const shift = seed.polarity * (patch.shift + attraction[column] * 0.15)
           const depth = z - patch.z - patch.stratification[column]
           const long = Math.abs((along + depth * shift) * patch.invLength)
-          const wide = Math.abs((across - depth * shift * 0.48) * patch.invWidth)
-          const tall = Math.abs((depth + shift * along + patch.cap[column]) * patch.invThickness)
+          const turn = compete ? seed.polarity * patch.activity[column] * along * 0.35 : 0
+          const wide = Math.abs((across - depth * shift * 0.48 - turn) * patch.invWidth)
+          const tall = Math.abs(
+            (depth + shift * along + patch.cap[column]) * patch.thickness[column],
+          )
           const support =
             Math.max(long, wide, tall) > 1.75
               ? -1
@@ -295,11 +363,21 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
             preferred[cell] = n
           }
         }
+        if (domains[preferred[cell]][cell] <= minimumSupport) continue
+        sites.push(cell)
         const local = seeds[preferred[cell]]
-        const grain = (x - local.point[0]) * local.axis[0] + (y - local.point[1]) * local.axis[1]
-        const phase = 0.5 + 0.5 * Math.sin(grain * 2.4 + z * 3.7 + local.polarity * 1.9)
+        const patch = regional[preferred[cell]]
+        const active = patch.activity[column]
+        const rise = (z - local.point[2] - patch.stratification[column]) * patch.thickness[column]
+        const phase = clamp(0.42 + 0.38 * rise + 0.32 * (1 - active) + 0.26 * barrier[column])
         const window = settings.engine === 'excavation' ? 5 + 2 * phase : 10 + 14 * phase
         release[cell] = Math.round(clamp((0.72 - best) * 1.57) * window)
+        // Weakly supplied ledges stop early. Differentiation leaves a window
+        // in the cap over older cells, without cutting the initial nucleus.
+        if (deposit && best < 0.32 && active < 0.21 && rise > 0) release[cell] = maxIterations + 1
+        if (shell && rise > 0.08 && best < 0.69 && active + rise * 0.42 > 0.91)
+          release[cell] = maxIterations + 1
+        if (settings.engine !== 'excavation') continue
         const [u, v] = primary.axis
         const a = (x - primary.point[0]) * u + (y - primary.point[1]) * v
         const b = (y - primary.point[1]) * u - (x - primary.point[0]) * v
@@ -313,7 +391,7 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
         const channel = clamp(1 - Math.abs(cut) / (0.43 + settings.complexity * 0.34))
         const base = Math.max(0, -z + primary.point[2] - 0.39) * 0.25
         erosion[cell] = clamp(
-          channel * 0.72 +
+          channel * (0.65 + active * 0.24) +
             barrier[column] * 0.49 +
             map.voidness[source] * 0.2 +
             lanes[column] * 0.62 +
@@ -347,6 +425,7 @@ export function makeFields(map: RegionMap, settings: FormationSettings, compact:
     spatialNodes: seeds.map((seed) => photo.nodes[seed.region]),
     preferred,
     domains,
+    sites: Uint32Array.from(sites),
     erosion,
     release,
     links,

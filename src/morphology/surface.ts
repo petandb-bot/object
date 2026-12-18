@@ -76,8 +76,10 @@ export function surfaceNets(
   resolution: number,
   material: Behavior,
   half: Vec,
+  anchor?: Vec,
 ) {
   const original = half
+  let origin: Vec
   let retries = 0
   let step: number, nx: number, ny: number, nz: number, xy: number
   let lattice: Float32Array
@@ -87,25 +89,34 @@ export function surfaceNets(
   for (;;) {
     step = (2 * Math.max(...half)) / resolution
     ;[nx, ny, nz] = half.map((value) => Math.ceil((2 * value) / step) + 1)
+    // Move the sampling phase, never the geometry or the voxel budget.
+    origin = half.map((extent, axis) => {
+      const point = anchor?.[axis]
+      return point === undefined ? -extent : point - Math.round((point + extent) / step) * step
+    }) as Vec
     xy = nx * ny
     lattice = new Float32Array(xy * nz)
     occupied = 0
     deepest = 0
     const touched = [false, false, false]
-    for (let z = 0; z < nz; z++)
-      for (let y = 0; y < ny; y++)
-        for (let x = 0; x < nx; x++) {
-          const px = x * step - half[0],
-            py = y * step - half[1],
-            pz = z * step - half[2]
+    let deepestIndex = -1
+    for (let y = 0; y < ny; y++)
+      for (let x = 0; x < nx; x++)
+        for (let z = 0; z < nz; z++) {
+          const px = x * step + origin[0],
+            py = y * step + origin[1],
+            pz = z * step + origin[2]
           const distance = field(px, py, pz)
-          if (distance < deepest) {
+          const index = x + y * nx + z * xy
+          // Preserve the original z-major tie break for embedded pigment.
+          if (distance < deepest || (distance === deepest && index < deepestIndex)) {
+            deepestIndex = index
             deepest = distance
             interior = [px, py, pz]
           }
           if (!Number.isFinite(distance))
             throw new Error('The sculpture field contained an invalid coordinate.')
-          lattice[x + y * nx + z * xy] = distance
+          lattice[index] = distance
           if (distance <= 0) {
             if (distance < 0) occupied++
             if (x === 0 || x === nx - 1) touched[0] = true
@@ -145,9 +156,9 @@ export function surfaceNets(
           w += (a >> 2) + ((b >> 2) - (a >> 2)) * t
           hits++
         }
-        const px = (x + u / hits) * step - half[0],
-          py = (y + v / hits) * step - half[1],
-          pz = (z + w / hits) * step - half[2]
+        const px = (x + u / hits) * step + origin[0],
+          py = (y + v / hits) * step + origin[1],
+          pz = (z + w / hits) * step + origin[2]
         const appearance = paint(px, py, pz)
         if (thickness) {
           const fx = u / hits
@@ -164,7 +175,8 @@ export function surfaceNets(
             path += span * weight
             weights += weight
           }
-          appearance[8] = weights > 0.00001 ? Math.min(1, Math.max(0.05, path / weights / 1.65)) : 0.05
+          appearance[8] =
+            weights > 0.00001 ? Math.min(1, Math.max(0.05, path / weights / 1.65)) : 0.05
         }
         vertexId[i] = output.point(px, py, pz, appearance)
         const face = (a: number, b: number, c: number) => {

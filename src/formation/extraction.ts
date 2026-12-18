@@ -86,10 +86,20 @@ function paint(
     const exposure = buried
       ? 0
       : inherited * facing * clamp(0.75 - age * 0.7 + wear * 0.92) * material.trace
+    // Read the change in deposition time across the actual material interface.
+    let seam = 0
+    for (const offset of f.offsets) {
+      const j = i + offset
+      if (state.owner[j])
+        seam = Math.max(seam, Math.abs(state.birth[i] - state.birth[j]) / maxIterations)
+    }
+    const exposed = clamp(seam * 1.7 + contact * 0.49 + wear * 0.84)
     const young = clamp((state.iteration - state.birth[i]) * 0.065)
-    const band = state.birth[i] >= 15 ? 0.85 : state.birth[i] >= 7 ? 0.95 : 1.04
+    const band = 1.05 - age * 0.19 - exposed * profiles[role].internal.strata * 0.26
     const solid = (0.69 + young * 0.13 + (state.density[i] || 150) / 1500) * band
-    const pigment = clamp(s.memory * material.pigment * (0.39 + wear * 0.62 + Number(buried) * 0.7))
+    const pigment = clamp(
+      s.memory * material.pigment * (0.32 + wear * 0.43 + exposed * 0.58 + Number(buried) * 0.7),
+    )
     const channel = (k: number) =>
       mix(tint[k] * solid, sample.retained ? f.map.color[sample.cell * 3 + k] : tone[k], pigment)
     return [
@@ -100,7 +110,7 @@ function paint(
       1 - sample.v,
       exposure,
       wear,
-      clamp(0.22 + young * 0.46 + contact * 0.22),
+      clamp(0.13 + (1 - young) * 0.32 + exposed * 0.68),
       clamp(0.33 + (state.density[i] || 150) / 450),
     ]
   }
@@ -199,7 +209,10 @@ export function extract(f: FormationFields, state: FormationState, settings: For
     if (core.indices.length) parts.push({ ...core, embedded: true })
   }
   const membrane = f.matter === 'skin'
-  if (state.iteration >= 9 && (settings.engine === 'negotiation' || membrane || f.matter === 'fiber')) {
+  if (
+    state.iteration >= 9 &&
+    (settings.engine === 'negotiation' || membrane || f.matter === 'fiber')
+  ) {
     for (const [from, to] of seams(f, state)) {
       if (membrane)
         parts.push(delamination(from, to, 0.48, 0.59, paint(f, state, settings, 'skin'), 0.8))

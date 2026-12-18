@@ -119,6 +119,19 @@
               <button type="button" data-texture="grain" aria-label="Grain texture" aria-pressed="false" title="Coarse, sampled color">Grain</button>
             </div>
           </div>
+          <div id="photo-controls">
+            <div class="texture-choice" role="group" aria-label="Photographic expression">
+              <button type="button" data-expression="material" aria-pressed="true">Material</button>
+              <button type="button" data-expression="projection" aria-pressed="false">Projection</button>
+              <button type="button" data-expression="transfer" aria-pressed="false">Transfer</button>
+            </div>
+            <div class="parameter" hidden>
+              <label for="presence">Photo Presence</label><input type="range" id="presence" min="0" max="100"><output for="presence" id="presence-value" aria-hidden="true"></output>
+            </div>
+            <div class="parameter" hidden>
+              <label for="coverage">Transfer Coverage</label><input type="range" id="coverage" min="0" max="100"><output for="coverage" id="coverage-value" aria-hidden="true"></output>
+            </div>
+          </div>
         </section>
         <section class="panel-section parameters tab-panel" id="form-controls">
           <h2>Parameters</h2>

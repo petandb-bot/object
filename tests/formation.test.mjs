@@ -73,7 +73,9 @@ test('later Accretion keeps early deposits in place while Excavation reduces mas
   const mid = accretion.at(35).state
   const final = accretion.at(100).state
   assert(start.occupied < mid.occupied && mid.occupied < final.occupied)
-  assert(start.owner.every((owner, i) => !owner || (owner === final.owner[i] && final.birth[i] === 0)))
+  assert(
+    start.owner.every((owner, i) => !owner || (owner === final.owner[i] && final.birth[i] === 0)),
+  )
   assert(new Set(final.birth.filter(Boolean)).size > 4)
   assert(final.birth.some((step) => step > 16))
 
@@ -163,5 +165,32 @@ test('Age 0 retains visible seeds for a thin material on a narrow, nearly flat i
     )
     assert(form.parts[0].indices.length >= 12)
     assert.equal(form.formation.iteration, 0)
+  }
+})
+
+test('formation changes where cells can grow even with the same Matter, source and seed', () => {
+  const states = []
+  for (const engine of modes) {
+    const chosen = settings(engine, { matter: 'wax' })
+    const history = new History(façade, chosen, true)
+    const { fields } = history
+    const state = history.at(100).state
+    const occupancy = state.owner.map((owner) => Number(owner !== 0))
+    for (const previous of states) assert.notDeepEqual(occupancy, previous)
+    states.push(occupancy)
+    if (engine === 'differentiation' || engine === 'accretion') {
+      assert(
+        fields.release.some(
+          (time, i) =>
+            time > maxIterations &&
+            fields.domains[fields.preferred[i]][i] > 0.08 &&
+            !state.owner[i],
+        ),
+      )
+    }
+    if (engine === 'negotiation') {
+      assert(state.contact.some((steps, i) => steps > 4 && state.density[i] > 210))
+    }
+    assert.deepEqual(history.at(50).state, new History(façade, chosen, true).at(50).state)
   }
 })

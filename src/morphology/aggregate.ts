@@ -1,3 +1,4 @@
+import { variation } from '../analysis/random'
 import { attachment, span } from '../spatial/geometry'
 import { spatialMatter } from '../spatial/layout'
 import { profiles } from './behavior'
@@ -18,13 +19,20 @@ export function aggregate(c: Composition): Plan {
   const axial = kind === 'fiber'
   const axis = c.worldDirection(primary) + c.bias * 0.32
   const spread = [Math.cos(axis), Math.sin(axis)]
+  const emphasis = members.map((r) => {
+    const zone = c.focus(r)
+    return (
+      0.57 * variation(s.seed, r.id, 91) +
+      0.43 * Math.min(1, c.map.edge[zone.cell] + (c.map.occlusion?.[zone.cell] ?? 0))
+    )
+  })
   const cores = members.map((region, i) => {
     const weight = c.spatial.nodes[region.id].weight / c.spatial.nodes[primary.id].weight
     const target = c.body(
       region,
       kind,
       1,
-      s.mass * (i === 0 ? 1.12 : 0.42 + 0.32 * Math.min(1, weight)),
+      s.mass * (i === 0 ? 1.12 : 0.21 + 0.34 * Math.min(1, weight) + 0.53 * emphasis[i]),
     )
     const [dx, dy, dz] = c.interval(primary, region, kind, separated ? 1.58 : 0.54)
     const stagger = i === 0 ? 0 : (separated ? 0.34 : 0.12) * (i % 2 === 0 ? -1 : 1)
@@ -37,8 +45,11 @@ export function aggregate(c: Composition): Plan {
   })
   const scales = members.map((region, i) => {
     if (!i) return axial ? 0.79 : 1.05
-    const weight = Math.min(1, c.spatial.nodes[region.id].weight / c.spatial.nodes[primary.id].weight)
-    return (axial ? 0.53 : separated ? 0.61 : 0.77) + weight * 0.19
+    const weight = Math.min(
+      1,
+      c.spatial.nodes[region.id].weight / c.spatial.nodes[primary.id].weight,
+    )
+    return (axial ? 0.42 : separated ? 0.49 : 0.58) + weight * 0.2 + emphasis[i] * 0.39
   })
   const anchors = members.map((region, i) => c.anchor(region, cores[i], scales[i]))
   const parts: Plan['parts'] = []
@@ -51,7 +62,9 @@ export function aggregate(c: Composition): Plan {
         const b = a + index + 1
         const relation = c.spatial.between(left.id, right.id)
         if (axial ? a !== 0 : !relation) return []
-        const distance = Math.hypot(...anchors[b].map((coordinate, i) => coordinate - anchors[a][i]))
+        const distance = Math.hypot(
+          ...anchors[b].map((coordinate, i) => coordinate - anchors[a][i]),
+        )
         const reach = distance > 0.45 && distance < 3.2 ? 0.19 : 0
         let gap = 0
         if (axial) {
@@ -63,6 +76,7 @@ export function aggregate(c: Composition): Plan {
         }
         const score =
           (relation?.cohesion ?? 0) +
+          (emphasis[a] + emphasis[b]) * 0.31 +
           reach +
           gap +
           (a === 0 ? 0.14 : 0) -
@@ -94,7 +108,13 @@ export function aggregate(c: Composition): Plan {
       if (support === 'alloy') {
         const region = members[join.a]
         const core = c.body(region, support, 1, s.mass * 0.45)
-        const local = c.contour(region, { ...core, center: cores[join.a].center }, support, 0.88, -0.08)
+        const local = c.contour(
+          region,
+          { ...core, center: cores[join.a].center },
+          support,
+          0.88,
+          -0.08,
+        )
         parts.push(
           surfaceNets(
             local,
@@ -114,6 +134,24 @@ export function aggregate(c: Composition): Plan {
     }
   }
 
+  // A short buttress can bear a longer, much thinner suspended span.
+  if (join && s.complexity > 0.46 && !axial) {
+    const brace = joins
+      .slice(1)
+      .find(
+        ({ a, b, relation }) =>
+          (a === join.a || a === join.b || b === join.a || b === join.b) &&
+          (relation?.cohesion ?? 0) > 0.82 - s.cohesion * 0.51,
+      )
+    if (brace) {
+      const { a, b } = brace
+      const from = attachment(masses[a], anchors[a], anchors[b])
+      const to = attachment(masses[b], anchors[b], anchors[a])
+      const foot = span(from, to, c.bias * 0.45, -0.19 - 0.29 * emphasis[b])
+      const gauge = (0.12 + 0.13 * s.mass) * spatialMatter[kind].join
+      masses.push(bridging(from, foot, gauge * 1.36), bridging(foot, to, gauge))
+    }
+  }
   if (kind === 'wax' && members.length > 1) {
     const secondary = members.at(-1)!
     const host = cores.at(-1)!

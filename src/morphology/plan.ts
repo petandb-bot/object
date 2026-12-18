@@ -11,6 +11,7 @@ export interface Plan {
   paint: Paint
   parts: PartData[]
   half: Vec
+  anchor?: Vec
 }
 
 export function buildForm(
@@ -31,10 +32,10 @@ export function buildForm(
     resolution,
     form.behavior,
     form.half,
+    form.anchor,
   )
   const shell = profiles[form.behavior].internal.shell
   if (shell) {
-    const primary = context.structural[0]
     const offset = Math.min(shell, clearance * 0.46)
     const inner = (x: number, y: number, z: number) =>
       Math.max(
@@ -44,7 +45,12 @@ export function buildForm(
       )
     const inclusion = surfaceNets(
       inner,
-      context.paint('wax', [primary.id], 0, undefined, true),
+      (x, y, z) => {
+        // Carry pigment from the actual folded host into the opaque inclusion.
+        const color = form.paint(x, y, z)
+        color[5] = 0
+        return color
+      },
       compact ? 34 : 44,
       'wax',
       form.half,

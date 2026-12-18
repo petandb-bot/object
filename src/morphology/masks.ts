@@ -112,16 +112,32 @@ export function extrudeMask(mask: MaskDistance, options: Extrusion): Field {
   const { origin, center, scale, bevel, offset, section } = options
   const cos = Math.cos(options.angle ?? 0),
     sin = Math.sin(options.angle ?? 0)
+  // A mask has one section per column. A single-entry cache also works for
+  // slanted openings, where source coordinates change at each depth.
+  let lastX = NaN,
+    lastY = NaN,
+    outline = 0,
+    refined = 0,
+    mid = 0,
+    half = 0
   return (x, y, z) => {
-    const dx = (x - center[0]) / scale,
-      dy = (y - center[1]) / scale
-    const sourceX = origin[0] + dx * cos + dy * sin,
-      sourceY = origin[1] + dy * cos - dx * sin
-    const outline = mask.sample(sourceX, sourceY) * scale - offset
+    if (x !== lastX || y !== lastY) {
+      const dx = (x - center[0]) / scale,
+        dy = (y - center[1]) / scale
+      const sourceX = origin[0] + dx * cos + dy * sin,
+        sourceY = origin[1] + dy * cos - dx * sin
+      outline = mask.sample(sourceX, sourceY) * scale - offset
+      if (outline <= 0.84) {
+        const [height, thickness, trim = 0] = section(sourceX, sourceY, outline)
+        mid = height
+        half = Math.max(0.035, thickness)
+        refined = outline + trim
+      }
+      lastX = x
+      lastY = y
+    }
     if (outline > 0.84) return outline
-    const [mid, thickness, trim = 0] = section(sourceX, sourceY, outline)
-    const refined = outline + trim
-    const cap = Math.abs(z - center[2] - mid) - Math.max(0.035, thickness)
+    const cap = Math.abs(z - center[2] - mid) - half
     const corner = Math.hypot(Math.max(refined + bevel, 0), Math.max(cap + bevel, 0))
     return Math.min(Math.max(refined + bevel, cap + bevel), 0) + corner - bevel
   }

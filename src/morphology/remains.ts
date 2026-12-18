@@ -11,7 +11,10 @@ export function remains(c: Composition): Plan {
   const primary = c.structural[0]
   const kind = c.matter('chalk')
   const profile = profiles[kind]
-  const surviving = [primary, ...c.structural.slice(1, 1 + Math.floor(s.complexity * 2 + rng() * 1.7))]
+  const surviving = [
+    primary,
+    ...c.structural.slice(1, 1 + Math.floor(s.complexity * 2 + rng() * 1.7)),
+  ]
   const core = c.body(primary, kind, 1, s.mass * 0.86 + 0.08)
   const root = c.anchor(primary, core)
   const [x, y, z] = root
@@ -19,8 +22,11 @@ export function remains(c: Composition): Plan {
   const [riseX, riseY] = c.spatial.nodes[primary.id].slope
   const turn = Math.min(0.48, Math.hypot(riseX, riseY) * 4)
   const direction =
-    core.direction + (rng() - 0.5) * 0.63 + Math.sin(Math.atan2(riseY, riseX) - core.direction) * turn
-  const sign = rng() > 0.5 ? 1 : -1
+    core.direction +
+    (rng() - 0.5) * 0.63 +
+    Math.sin(Math.atan2(riseY, riseX) - core.direction) * turn
+  const zone = c.focus(primary)
+  const sign = (zone.x - x) * Math.cos(direction) + (zone.y - y) * Math.sin(direction) > 0 ? 1 : -1
   const dx = Math.cos(direction) * sign,
     dy = Math.sin(direction) * sign
   const main = c.contour(primary, core, kind, 1.03, 0.026)
@@ -32,9 +38,18 @@ export function remains(c: Composition): Plan {
   const breakAt = extent * (0.56 + s.cohesion * 0.3)
   const fracture = (px: number, py: number, pz: number) => {
     const length = (px - x) * dx + (py - y) * dy
+    const local = zone.at(px, py)
+    const resistance = (c.depthAt(px, py) - primary.depth) * 0.33
     const fault =
       Math.sin((px * dy - py * dx) * 3 + pz * 2) * (0.06 + profile.morphology.erosion * 0.66)
-    return breakAt - length + (pz - z) * 0.21 + fault
+    return (
+      breakAt -
+      length +
+      (pz - z) * 0.21 +
+      fault * (0.22 + 0.78 * local) +
+      resistance -
+      local * extent * profile.morphology.erosion * 1.8
+    )
   }
   const cuts = [
     fracture,
@@ -61,7 +76,10 @@ export function remains(c: Composition): Plan {
         .map((value, axis) => value + (axis === 2 ? -0.31 : (rng() - 0.5) * 0.16)) as Vec,
     ),
   )
-  const forms = [main, ...neighbors.map((region, i) => c.contour(region, bodies[i], kind, 0.81, 0.026))]
+  const forms = [
+    main,
+    ...neighbors.map((region, i) => c.contour(region, bodies[i], kind, 0.81, 0.026)),
+  ]
   const field = carving(c.join(forms, profile.morphology.seam + s.cohesion * 0.14), cuts)
   const end: Vec = [
     x + dx * (breakAt + extent * 0.63),

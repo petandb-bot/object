@@ -79,6 +79,10 @@ h2{font:12px/1.2 var(--mono);text-transform:uppercase;letter-spacing:.11em;font-
 .texture-choice button{border:0;border-radius:3px;min-height:25px;padding:0 12px;background:transparent;color:#babbb0;font-size:12px}
 .texture-choice button:hover:not(:disabled){color:var(--text)}
 .texture-choice button[aria-pressed=true]{background:#333b27;color:#e0efb5}
+#photo-controls .texture-choice{display:flex;margin:9px 0 4px}
+#photo-controls button{flex:1;padding:0 3px}
+#photo-controls .parameter{grid-template-columns:max-content minmax(0,1fr) 34px}
+#photo-controls label{min-width:106px}
 .parameters{padding-bottom:10px}
 .parameters h2{margin-bottom:7px}
 .parameter{display:grid;grid-template-columns:73px minmax(0,1fr) 31px;align-items:center;gap:8px;min-height:29px}

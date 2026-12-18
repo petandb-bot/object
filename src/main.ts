@@ -10,6 +10,7 @@ import { engines, sculpt, validateSculpture, type EngineName } from './engines/r
 import type { Design, Parameter } from './engines/types'
 import { materials, materialNames, type MaterialName } from './rendering/materials'
 import { photograph, type TextureStyle } from './rendering/photograph'
+import { defaultPhoto, type PhotographicExpression } from './rendering/projection'
 import { Studio, type Background } from './rendering/studio'
 import { defaultLighting, lightingFor, type LightingState } from './rendering/lighting'
 import { assemble } from './morphology/assembly'
@@ -59,6 +60,7 @@ const sampleDepthURL = new URL('./samples/mesa-depth.png', document.baseURI).hre
 const compactDevice = matchMedia('(pointer:coarse)').matches || (navigator.hardwareConcurrency || 4) < 5
 const gridSize = compactDevice ? 154 : 212
 let design: Design = defaults
+const photoSettings = { ...defaultPhoto }
 let lightState: LightingState = { ...defaultLighting }
 let prepared: {features: Features; texture?: Texture} | undefined
 let renderedTexture: Texture | undefined
@@ -111,6 +113,10 @@ try {
     cameraLost = lost
     status(currentStatus, currentTone)
     updateAvailability()
+  }, () => {
+    photoSettings.expression = 'material'
+    updatePhotoControls()
+    status('Projection unavailable. Showing Material.', 'error')
   })
 } catch (error) {
   console.error(error)
@@ -120,6 +126,36 @@ try {
 
 const engineButtons = new Map<string, HTMLButtonElement>()
 const materialButtons = new Map<MaterialName, HTMLButtonElement>()
+const expressionButtons = document.querySelectorAll<HTMLButtonElement>('button[data-expression]')
+function updatePhotoControls() {
+  const {expression} = photoSettings
+  element('photo-controls').hidden = design.texture === 'grain' || !prepared?.texture
+  for (const button of expressionButtons)
+    button.setAttribute('aria-pressed', String(button.dataset.expression === expression))
+  for (const key of ['presence', 'coverage'] as const) {
+    const input = element<HTMLInputElement>(key)
+    input.parentElement!.hidden = expression === 'material' || (key === 'coverage' && expression !== 'transfer')
+    input.value = String(Math.round(photoSettings[key] * 100))
+    input.style.setProperty('--value', input.value + '%')
+    element<HTMLOutputElement>(key + '-value').value = input.value + '%'
+  }
+}
+for (const button of expressionButtons) {
+  button.addEventListener('click', () => {
+    photoSettings.expression = button.dataset.expression as PhotographicExpression
+    updatePhotoControls()
+    studio?.setPhoto(photoSettings)
+  })
+}
+for (const key of ['presence', 'coverage'] as const) {
+  const input = element<HTMLInputElement>(key)
+  input.addEventListener('input', () => {
+    photoSettings[key] = input.valueAsNumber / 100
+    updatePhotoControls()
+    studio?.setPhoto(photoSettings)
+  })
+}
+
 const textureButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-texture]'))
 for (const button of textureButtons) {
   button.addEventListener('click', () => changeDesign({...design, texture: button.dataset.texture as TextureStyle}))
@@ -317,9 +353,8 @@ function updateControls() {
   for (const [name, button] of materialButtons) button.setAttribute('aria-pressed', String(name === design.material))
   element('matter-controls').hidden = !settingsFor(design)
   matter.value = design.matter ?? 'auto'
-  const textured = design.engine !== 'residue' && design.engine !== 'apparition'
+  updatePhotoControls()
   for (const button of textureButtons) {
-    button.disabled = !textured
     button.setAttribute('aria-pressed', String(button.dataset.texture === design.texture))
   }
   for (const [key, input] of inputs) {
@@ -409,7 +444,10 @@ async function renderSculpture(current: number) {
     }
     const {sculpture,box} = result
     updateLighting(selected)
-    view.show(sculpture, box, needsFit)
+    view.show(sculpture, box, needsFit, source.texture && selected.texture !== 'grain' ? {
+      texture: source.texture, aspect: source.features.aspect, compact: compactDevice,
+      span: isFormation(selected.engine) ? 4.5 : settings ? 4.7 : 4.8,
+    } : undefined)
     needsFit = false
     if (renderedTexture !== source.texture) {
       renderedTexture?.dispose()
@@ -436,6 +474,7 @@ async function renderSculpture(current: number) {
 function installDepth(depth: Float32Array, title: string, fit: boolean, raster?: DepthRaster) {
   if (!source) return
   prepared = {features: extractFeatures(source.grid, depth, source.ratio), texture: source.texture}
+  updatePhotoControls()
   formCache = undefined
   try {
     morphology ??= new MorphologyClient(showAnalysis)
