@@ -18,9 +18,10 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three'
-import { projectPoints } from './projection-shader'
+import { fieldOfView, fitDistance } from './framing'
 
-export type PhotographicExpression = 'material' | 'projection' | 'transfer'
+export type PhotographicExpression = 'material' | 'projection' | 'transfer' | 'skin'
+const modes = { material: 0, projection: 1, transfer: 2, skin: 3 } as const
 export interface PhotoSettings {
   expression: PhotographicExpression
   presence: number
@@ -49,15 +50,10 @@ export function projectionFrame(
   const height = width / aspect
   const extent = box.clone().translate(center.clone().negate())
   const { min, max } = extent
-  const distance = Math.max(
-    1,
-    max.z +
-      Math.max(Math.max(-min.x, max.x) / 0.86, Math.max(-min.y, max.y) / 0.79) /
-        Math.tan((19 * Math.PI) / 180),
-  )
+  const distance = fitDistance(extent, new Vector3(0, 0, 1), 1)
   const near = Math.max(0.01, distance - max.z - 0.04)
   const far = distance - min.z + 0.04
-  const camera = new PerspectiveCamera(38, aspect, near, far)
+  const camera = new PerspectiveCamera(fieldOfView, aspect, near, far)
   const scale = near / distance
   camera.projectionMatrix.makePerspective(
     (-width / 2 - center.x) * scale,
@@ -92,10 +88,14 @@ export class PhotographicProjector {
     this.frame = projectionFrame(box, center, source)
     const { camera, pointScale } = this.frame
     this.localView = camera.matrixWorldInverse.clone()
+    const size = box.getSize(new Vector3())
+    const minimum = Math.max(size.x, size.y, size.z, 1e-4) * 0.24
     this.uniforms = {
+      skinCenter: { value: box.getCenter(new Vector3()).applyMatrix4(this.localView) },
+      skinScale: { value: new Vector3(2, 2, 2).divide(size.clampScalar(minimum, Infinity)) },
       photoMode: { value: 0 },
-      photoPresence: { value: 1 },
-      transferCoverage: { value: 0.5 },
+      photoPresence: { value: defaultPhoto.presence },
+      transferCoverage: { value: defaultPhoto.coverage },
       photoDepth: { value: null as DepthTexture | null },
       photoLens: { value: camera.projectionMatrix },
       photoRange: { value: new Vector3(camera.near, camera.far, pointScale) },
@@ -103,37 +103,29 @@ export class PhotographicProjector {
     root.updateWorldMatrix(true, true)
     const worldView = this.localView.clone().multiply(root.matrixWorld.clone().invert())
     root.traverse((child) => {
-      const points = child instanceof Points && child.material instanceof ShaderMaterial
-      if (
-        !points &&
-        !(
-          child instanceof Mesh &&
-          child.material instanceof MeshPhysicalMaterial &&
-          child.material.map
-        )
-      )
-        return
+      if (!(child instanceof Points || child instanceof Mesh)) return
       const material: Material = child.material
       const photoView = { value: worldView.clone().multiply(child.matrixWorld) }
+      if (child instanceof Points && material instanceof ShaderMaterial) {
+        material.defines.OBJECT_PHOTO = 1
+        Object.assign(material.uniforms, this.uniforms, { photoView, map: { value: source.texture } })
+        return
+      }
+      if (!(material instanceof MeshPhysicalMaterial && material.map)) return
       const compile = material.onBeforeCompile
       const key = material.customProgramCacheKey()
       material.customProgramCacheKey = () => 'object-projector:' + key
       material.onBeforeCompile = (shader, renderer) => {
         compile.call(material, shader, renderer)
         Object.assign(shader.uniforms, this.uniforms, { photoView })
-        if (points) {
-          shader.uniforms.map = { value: source.texture }
-          projectPoints(shader)
-        }
       }
     })
   }
 
   update(settings: PhotoSettings, renderer: WebGLRenderer) {
     const { expression, presence, coverage } = settings
-    if (expression !== 'material' && !this.target) this.buildDepth(renderer)
-    this.uniforms.photoMode.value =
-      expression === 'transfer' ? 2 : expression === 'projection' ? 1 : 0
+    if ((expression === 'projection' || expression === 'transfer') && !this.target) this.buildDepth(renderer)
+    this.uniforms.photoMode.value = modes[expression]
     this.uniforms.photoPresence.value = presence
     this.uniforms.transferCoverage.value = coverage
   }

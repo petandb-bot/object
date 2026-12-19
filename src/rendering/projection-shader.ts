@@ -1,5 +1,3 @@
-import type { WebGLProgramParametersWithUniforms } from 'three'
-
 export const projectionVertex = `
   uniform mat4 photoView;
   varying vec3 vReceiver;
@@ -13,6 +11,27 @@ export const projectionFragment = `
   uniform mat4 photoLens;
   uniform vec3 photoRange;
   varying vec3 vReceiver;
+
+  uniform vec3 skinCenter;
+  uniform vec3 skinScale;
+  const float SKIN = 3.0;
+
+  vec4 skinLayer() {
+    vec3 p = (vReceiver - skinCenter) * skinScale;
+    // 軸を奥へ寄せ、写真の両端が合う線を背面の片側へ逃がす。
+    float sweep = (0.48 + 0.18 * p.y) * smoothstep(0.0, 0.95, -p.z);
+    vec2 radial = vec2(p.x + sweep, p.z + 0.28);
+    float r = length(radial);
+    float angle = r > 0.0001 ? atan(radial.x, radial.y) : 0.0;
+    // 正面に広めの画幅を割り当て、奥行きと軸からの距離で縦方向も変形させる。
+    vec2 dir = radial / max(r, 0.0001);
+    float u = 0.5 + angle * 0.15915494 + dir.x * (0.075 + 0.05 * dir.y);
+    float v = 0.5 + p.y * (0.46 - 0.06 * min(r, 1.0))
+              - 0.06 * p.z * (1.0 - 0.6 * abs(p.y));
+    float edge = smoothstep(0.0, 0.006, min(u, 1.0 - u));
+    vec3 ink = texture2D(map, vec2(u, v)).rgb;
+    return vec4(ink, photoPresence * edge * smoothstep(0.02, 0.13, r));
+  }
 
   float receiverDepth(vec2 uv) {
     float depth = texture2D(photoDepth, uv).r;
@@ -32,6 +51,7 @@ export const projectionFragment = `
   }
 
   vec4 photographicLayer(float facing, float memory, vec3 matter) {
+    if (photoMode == SKIN) return skinLayer();
     vec4 clip = photoLens * vec4(vReceiver, 1.0);
     vec2 uv = 0.5 + 0.5 * clip.xy / clip.w;
     vec2 texel = 1.0 / vec2(textureSize(photoDepth, 0));
@@ -46,7 +66,7 @@ export const projectionFragment = `
           + visibleSample(uv + vec2(-offset.x,offset.y), z, tolerance));
 
     vec3 detail = texture2D(map, uv).rgb;
-    if (photoMode > 1.5) {
+    if (photoMode == 2.0) {
       // 固定投影上での面の連続性。傾斜のある平面でも二階差分は小さい。
       float span = 0.12;
       vec2 stepUV = texel * span / pixel;
@@ -69,28 +89,3 @@ export const projectionFragment = `
     return vec4(detail, mask * photoPresence);
   }
 `
-
-export function projectPoints(shader: WebGLProgramParametersWithUniforms) {
-  shader.vertexShader =
-    'varying float vPointFacing;\n' +
-    projectionVertex +
-    shader.vertexShader.replace(
-      'void main() {',
-      `void main() {
-        vReceiver = (photoView * vec4(position, 1.0)).xyz;
-        vec3 eye = (photoView * inverse(modelViewMatrix))[3].xyz;
-        vPointFacing = dot(normalize(eye - vReceiver), normalize(-vReceiver));`,
-    )
-  shader.fragmentShader =
-    'uniform sampler2D map;\nvarying float vPointFacing;\n' +
-    projectionFragment +
-    shader.fragmentShader.replace(
-      'vec3 rgb = pigment',
-      `
-      if (photoMode > 0.5) {
-        vec4 layer = photographicLayer(1.0, vWeight, vec3(0.,uRough,0.5));
-        pigment = mix(pigment,layer.rgb,layer.a * smoothstep(0.,0.5,vPointFacing));
-      }
-      vec3 rgb = pigment`,
-    )
-}

@@ -216,7 +216,7 @@ export function decompose(f: Features, limit = 68, photo?: DepthField): RegionMa
     size[a] += size[b]
     interior[a] = Math.max(interior[a], interior[b], cost)
   }
-  for (const { a, b, cost, discontinuity } of contacts) {
+  for (const { a, b, cost } of contacts) {
     const left = root(a),
       right = root(b)
     if (left === right || size[left] + size[right] > count * 0.34) continue

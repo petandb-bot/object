@@ -1,4 +1,5 @@
 import { Color, DoubleSide, MeshPhysicalMaterial, ShaderMaterial, Vector3, Vector4 } from 'three'
+import { projectionFragment, projectionVertex } from './projection-shader'
 
 export const materials = {
   Original: {swatch:'#ae805f', tint:0xffffff, roughness:.68, metalness:.14, opacity:1, colorMix:1, coat:.13},
@@ -51,6 +52,10 @@ export function pointMaterial(name: MaterialName, volume = false) {
       objectPointContrast: { value: 0.52 },
     },
     vertexShader: `
+      #ifdef OBJECT_PHOTO
+        ${projectionVertex}
+        varying float vPointFacing;
+      #endif
       attribute float aSize;
       attribute float aWeight;
       uniform float uPointScale;
@@ -58,6 +63,11 @@ export function pointMaterial(name: MaterialName, volume = false) {
       varying vec3 vColor;
       varying float vWeight;
       void main() {
+        #ifdef OBJECT_PHOTO
+          vReceiver = (photoView * vec4(position, 1.0)).xyz;
+          vec3 eye = (photoView * inverse(modelViewMatrix))[3].xyz;
+          vPointFacing = dot(normalize(eye - vReceiver), normalize(-vReceiver));
+        #endif
         vColor = color;
         vWeight = aWeight;
         vec4 cameraPoint = modelViewMatrix * vec4(position, 1.0);
@@ -65,6 +75,11 @@ export function pointMaterial(name: MaterialName, volume = false) {
         gl_PointSize = clamp(aSize * uPointScale / max(0.2, -cameraPoint.z), 0.8, uMaxPoint);
       }`,
     fragmentShader: `
+      #ifdef OBJECT_PHOTO
+        uniform sampler2D map;
+        varying float vPointFacing;
+        ${projectionFragment}
+      #endif
       varying vec3 vColor;
       varying float vWeight;
       uniform vec3 uTint;
@@ -88,6 +103,12 @@ export function pointMaterial(name: MaterialName, volume = false) {
           objectPointContrast * max(0.0, dot(vec3(p.x, -p.y, normalZ), key));
         float shine = pow(max(0.0, normalZ - 0.37 * p.x - 0.23 * p.y), 5.0 + 20.0 * (1.0 - uRough));
         vec3 pigment = mix(uTint * (0.44 + 0.30 * vWeight), vColor, uColorMix);
+        #ifdef OBJECT_PHOTO
+          if (photoMode > 0.5) {
+            vec4 layer = photographicLayer(1.0, vWeight, vec3(0., uRough, 0.5));
+            pigment = mix(pigment, layer.rgb, layer.a * (photoMode == SKIN ? 1.0 : smoothstep(0., 0.5, vPointFacing)));
+          }
+        #endif
         vec3 rgb = pigment * diffuse + vec3(0.025 * shine * uMetal * objectReflection.x);
         float alpha = mix(1.0, (1.0 - radius) * (0.16 + vWeight * 0.53), uVolume) * uOpacity;
         gl_FragColor = vec4(rgb, alpha);

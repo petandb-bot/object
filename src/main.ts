@@ -89,6 +89,10 @@ let studio: Studio | undefined
 function status(message: string, tone: typeof currentTone = '') {
   currentStatus = message
   currentTone = tone
+  displayStatus()
+}
+
+function displayStatus(message = currentStatus, tone = currentTone) {
   element('status').textContent = cameraLost ? 'Graphics paused. Waiting for WebGL to recover…' : message
   element('status-dot').className = cameraLost ? 'error' : tone
 }
@@ -111,12 +115,12 @@ function updateAvailability() {
 try {
   studio = new Studio(element('stage'), lost => {
     cameraLost = lost
-    status(currentStatus, currentTone)
+    displayStatus()
     updateAvailability()
   }, () => {
     photoSettings.expression = 'material'
     updatePhotoControls()
-    status('Projection unavailable. Showing Material.', 'error')
+    displayStatus('Projection unavailable. Showing Material.', 'error')
   })
 } catch (error) {
   console.error(error)
@@ -142,6 +146,7 @@ function updatePhotoControls() {
 }
 for (const button of expressionButtons) {
   button.addEventListener('click', () => {
+    displayStatus()
     photoSettings.expression = button.dataset.expression as PhotographicExpression
     updatePhotoControls()
     studio?.setPhoto(photoSettings)

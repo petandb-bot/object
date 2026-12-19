@@ -4,13 +4,14 @@ object is a browser studio that uses photographs as raw material for sculpture. 
 
 ## Photographic Presence
 
-Choose **Photo** under Texture to explore three expressions on the same sculpture. Switching keeps the form, light and viewpoint in place.
+Choose **Photo** under Texture to explore four expressions on the same sculpture. Switching keeps the form, light and viewpoint in place.
 
 - **Material** is the default. The image becomes pigment, grain and fragments carried by the form.
 - **Projection** places one photograph across the surfaces facing the front. Use **Reset View** to see the fragments line up, then orbit to reveal the gaps between them.
 - **Transfer** lets parts of the image survive on the surface. Some areas keep fine detail while others hold only a stain or reveal bare material.
+- **Skin** wraps one photograph around the sculpture. Lines bend across ridges and faces stretch over folds. Turn the sculpture to discover parts of the image along its sides and back. [Compare the four expressions](docs/skin-review.md).
 
-**Photo Presence** adjusts image strength in Projection and Transfer. **Transfer Coverage** changes how much of the surface holds the image.
+**Photo Presence** adjusts image strength in Projection, Transfer and Skin. In Transfer, **Transfer Coverage** changes how much of the surface holds the image.
 
 [View the matched sculptures and orbit comparison](docs/presence-review.md)
 
