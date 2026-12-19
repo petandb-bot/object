@@ -122,6 +122,10 @@ async function verifyProjectionRecovery(page) {
   assert(await by(page, 'Transfer Coverage').isHidden())
   await button(page, 'Transfer').tap()
   await reachable(page, '#coverage')
+  await button(page, 'Skin').tap()
+  assert.equal(await button(page, 'Skin').getAttribute('aria-pressed'), 'true')
+  assert(await by(page, 'Transfer Coverage').isHidden())
+  await reachable(page, '#presence')
   await button(page, 'Material').tap()
   console.log('PASS', engine, 'projection fallback, retry and transfer controls')
 }

@@ -81,6 +81,7 @@ h2{font:12px/1.2 var(--mono);text-transform:uppercase;letter-spacing:.11em;font-
 .texture-choice button[aria-pressed=true]{background:#333b27;color:#e0efb5}
 #photo-controls .texture-choice{display:flex;margin:9px 0 4px}
 #photo-controls button{flex:1;padding:0 3px}
+@media(max-width:374px){#photo-controls .texture-choice{display:grid;grid-template-columns:1fr 1fr}}
 #photo-controls .parameter{grid-template-columns:max-content minmax(0,1fr) 34px}
 #photo-controls label{min-width:106px}
 .parameters{padding-bottom:10px}

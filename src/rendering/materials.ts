@@ -106,7 +106,7 @@ export function pointMaterial(name: MaterialName, volume = false) {
         #ifdef OBJECT_PHOTO
           if (photoMode > 0.5) {
             vec4 layer = photographicLayer(1.0, vWeight, vec3(0., uRough, 0.5));
-            pigment = mix(pigment, layer.rgb, layer.a * smoothstep(0., 0.5, vPointFacing));
+            pigment = mix(pigment, layer.rgb, layer.a * (photoMode == SKIN ? 1.0 : smoothstep(0., 0.5, vPointFacing)));
           }
         #endif
         vec3 rgb = pigment * diffuse + vec3(0.025 * shine * uMetal * objectReflection.x);

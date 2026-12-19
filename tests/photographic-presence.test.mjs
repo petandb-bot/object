@@ -94,9 +94,17 @@ test('one local frame and one depth pass serve nested receivers, rotations and m
   projector.update(defaultPhoto, renderer)
   assert.equal(first.photoMode.value, 0)
   assert.equal(renders, 0)
+  projector.update({ ...defaultPhoto, expression: 'skin', presence: 0 }, renderer)
+  assert.equal(first.photoMode.value, 3)
+  assert.equal(second.photoPresence.value, 0)
+  assert.equal(first.skinCenter, second.skinCenter)
+  assert.equal(first.skinScale, points.material.uniforms.skinScale)
+  assert.deepEqual(center.clone().applyMatrix4(first.photoView.value), first.skinCenter.value)
+  assert.equal(first.photoDepth.value, null)
+  assert.equal(renders, 0)
   root.rotation.y = 0.85
   root.position.y = 4
-  for (const expression of ['projection', 'transfer', 'material', 'transfer']) {
+  for (const expression of ['projection', 'transfer', 'skin', 'material', 'transfer']) {
     projector.update({ expression, presence: 0.7, coverage: 0.3 }, renderer)
     assert.equal(a.material, material)
     assert.equal(active, null)
@@ -119,4 +127,22 @@ test('one local frame and one depth pass serve nested receivers, rotations and m
   assert.equal(first.photoDepth.value, null)
   assert.equal(active, null)
   assert.equal(released, 2)
+})
+
+test('Skin bounds are recomputed per sculpture and stay finite on thin objects', () => {
+  const root = new Group()
+  const mesh = new Mesh(new BoxGeometry(), new MeshPhysicalMaterial({ map: source.texture }))
+  root.add(mesh)
+  for (const depth of [0, 3]) {
+    const bounds = new Box3(new Vector3(), new Vector3(4, 2, depth))
+    const projector = new PhotographicProjector(root, bounds, new Vector3(), source)
+    const shader = { uniforms: {} }
+    mesh.material.onBeforeCompile(shader)
+    const { skinScale, skinCenter, photoView } = shader.uniforms
+    const outer = bounds.max.clone().applyMatrix4(photoView.value).sub(skinCenter.value)
+    assert(outer.multiply(skinScale.value).distanceTo(new Vector3(1, 1, depth ? 1 : 0)) < 1e-6)
+    assert(skinScale.value.z < 3)
+    projector.dispose()
+    mesh.material = new MeshPhysicalMaterial({ map: source.texture })
+  }
 })

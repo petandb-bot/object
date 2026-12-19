@@ -20,7 +20,8 @@ import {
 } from 'three'
 import { fieldOfView, fitDistance } from './framing'
 
-export type PhotographicExpression = 'material' | 'projection' | 'transfer'
+export type PhotographicExpression = 'material' | 'projection' | 'transfer' | 'skin'
+const modes = { material: 0, projection: 1, transfer: 2, skin: 3 } as const
 export interface PhotoSettings {
   expression: PhotographicExpression
   presence: number
@@ -87,7 +88,11 @@ export class PhotographicProjector {
     this.frame = projectionFrame(box, center, source)
     const { camera, pointScale } = this.frame
     this.localView = camera.matrixWorldInverse.clone()
+    const size = box.getSize(new Vector3())
+    const minimum = Math.max(size.x, size.y, size.z, 1e-4) * 0.24
     this.uniforms = {
+      skinCenter: { value: box.getCenter(new Vector3()).applyMatrix4(this.localView) },
+      skinScale: { value: new Vector3(2, 2, 2).divide(size.clampScalar(minimum, Infinity)) },
       photoMode: { value: 0 },
       photoPresence: { value: defaultPhoto.presence },
       transferCoverage: { value: defaultPhoto.coverage },
@@ -119,9 +124,8 @@ export class PhotographicProjector {
 
   update(settings: PhotoSettings, renderer: WebGLRenderer) {
     const { expression, presence, coverage } = settings
-    if (expression !== 'material' && !this.target) this.buildDepth(renderer)
-    this.uniforms.photoMode.value =
-      expression === 'transfer' ? 2 : expression === 'projection' ? 1 : 0
+    if ((expression === 'projection' || expression === 'transfer') && !this.target) this.buildDepth(renderer)
+    this.uniforms.photoMode.value = modes[expression]
     this.uniforms.photoPresence.value = presence
     this.uniforms.transferCoverage.value = coverage
   }
