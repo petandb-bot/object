@@ -28,8 +28,15 @@ export const projectionFragment = `
     float u = 0.5 + angle * 0.15915494 + dir.x * (0.075 + 0.05 * dir.y);
     float v = 0.5 + p.y * (0.46 - 0.06 * min(r, 1.0))
               - 0.06 * p.z * (1.0 - 0.6 * abs(p.y));
-    float edge = smoothstep(0.0, 0.006, min(u, 1.0 - u));
-    vec3 ink = texture2D(map, vec2(u, v)).rgb;
+    // 背面の角度の折り返しを縮小率に含めない。写真の両端は混ぜずに素地へ戻す。
+    vec2 uv = vec2(u, v);
+    vec2 dx = dFdx(uv);
+    vec2 dy = dFdy(uv);
+    dx.x -= floor(dx.x + 0.5);
+    dy.x -= floor(dy.x + 0.5);
+    float seamWidth = mix(0.022, 0.009, smoothstep(0.13, 0.65, r));
+    float edge = smoothstep(0.0, seamWidth, min(u, 1.0 - u));
+    vec3 ink = textureGrad(map, uv, dx, dy).rgb;
     return vec4(ink, photoPresence * edge * smoothstep(0.02, 0.13, r));
   }
 
@@ -56,7 +63,15 @@ export const projectionFragment = `
     vec2 uv = 0.5 + 0.5 * clip.xy / clip.w;
     vec2 texel = 1.0 / vec2(textureSize(photoDepth, 0));
     vec2 edge = min(uv, 1.0 - uv);
-    float mask = smoothstep(0.0, 0.115 - 0.065 * facing, min(edge.x, edge.y)) * smoothstep(0.045, 0.38, facing);
+    float feather = 0.115 - 0.065 * facing;
+    if (photoMode == 1.0) {
+      // 奥に退く面ほど緩やかに素地へ移す。四隅では両軸を独立に減衰する。
+      float recess = smoothstep(photoRange.x, photoRange.y, clip.w);
+      feather *= 1.0 + 0.85 * recess;
+    }
+    vec2 border = smoothstep(vec2(0.0), vec2(feather), edge);
+    float coverage = photoMode == 1.0 ? border.x * border.y : min(border.x, border.y);
+    float mask = coverage * smoothstep(0.045, 0.38, facing);
     float z = clip.w;
     float pixel = z / photoRange.z;
     float tolerance = min(0.024, pixel * (0.55 + 1.25 * sqrt(max(0.0,1.0-facing*facing)) / max(0.15,facing)));
@@ -83,8 +98,9 @@ export const projectionFragment = `
       vec3 field = textureLod(map, uv, lod + 2.0).rgb;
       bond += 0.065 * smoothstep(0.03, 0.36, length(pigment - field));
       float adhesion = bond - mix(0.78, 0.11, pow(transferCoverage, 2.25));
-      detail = mix(pigment, detail, smoothstep(0.0, 0.105, adhesion));
-      mask *= 0.24 * smoothstep(-0.1, 0.03, adhesion) + 0.76 * smoothstep(0.005, 0.12, adhesion);
+      // 連続した面では、顔料の残る境界を維持しつつ細部の回復を早める。
+      detail = mix(pigment, detail, smoothstep(0.0, 0.105 - 0.045 * support, adhesion));
+      mask *= 0.24 * smoothstep(-0.1, 0.03, adhesion) + 0.76 * smoothstep(0.005, 0.12 - 0.04 * support, adhesion);
     }
     return vec4(detail, mask * photoPresence);
   }
